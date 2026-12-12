@@ -91,11 +91,11 @@ namespace pipewire {
    * @brief PipeWire stream handle, format, and shared state pointer.
    */
   struct stream_data_t {
-    struct pw_stream *stream;  ///< PipeWire stream handle used for screencast frames.
-    struct spa_hook stream_listener;  ///< Hook registering callbacks on the PipeWire stream.
-    struct spa_video_info format;  ///< Negotiated PipeWire video format.
-    struct pw_buffer *current_buffer;  ///< PipeWire buffer currently exposed to the capture thread.
-    uint64_t drm_format;  ///< DRM format.
+    struct pw_stream *stream = nullptr;  ///< PipeWire stream handle used for screencast frames.
+    struct spa_hook stream_listener {};  ///< Hook registering callbacks on the PipeWire stream.
+    struct spa_video_info format {};  ///< Negotiated PipeWire video format.
+    struct pw_buffer *current_buffer = nullptr;  ///< PipeWire buffer currently exposed to the capture thread.
+    uint64_t drm_format = 0;  ///< DRM format.
     std::shared_ptr<shared_state_t> shared;  ///< State shared between PipeWire callbacks and the capture backend.
     std::mutex frame_mutex;  ///< Synchronizes access to the current PipeWire frame.
     std::condition_variable frame_cv;  ///< Signals arrival or release of a PipeWire frame.
@@ -160,10 +160,9 @@ namespace pipewire {
 
       pw_thread_loop_unlock(loop);
 
-      if (fd >= 0) {
-        BOOST_LOG(debug) << "[pipewire] Close pipewire_fd"sv;
-        close(fd);
-      }
+      // No close(fd): pw_context_connect_fd() took ownership of it, and pw_core_disconnect()
+      // above (or PipeWire itself, on a connection error) has already closed it. Closing it here
+      // again could close whatever has since reused the number.
       BOOST_LOG(debug) << "[pipewire] Stop PW thread loop"sv;
       pw_thread_loop_stop(loop);
       BOOST_LOG(debug) << "[pipewire] Destroy PW thread loop"sv;
@@ -209,7 +208,10 @@ namespace pipewire {
     /**
      * @brief Initialize PipeWire core objects and optional stream negotiation.
      *
-     * @param stream_fd Stream fd.
+     * Takes ownership of `stream_fd`: it is handed to PipeWire, which closes it on disconnect or
+     * error, or closed here if no PipeWire context could be created. The caller must not close it.
+     *
+     * @param stream_fd PipeWire remote fd (e.g. from the portal), or -1 for the local daemon.
      * @param stream_node Stream node.
      * @param stream_object_serial Stream object serial.
      * @param shared_state Shared state.
@@ -227,6 +229,7 @@ namespace pipewire {
       if (context) {
         BOOST_LOG(debug) << "[pipewire] Connect PW context to fd"sv;
         if (fd >= 0) {
+          // PipeWire owns the fd from here on, whether or not the connection succeeds.
           core = pw_context_connect_fd(context, fd, nullptr, 0);
         } else {
           core = pw_context_connect(context, nullptr, 0);
@@ -235,10 +238,15 @@ namespace pipewire {
           pw_core_add_listener(core, &core_listener, &core_events, nullptr);
         } else {
           BOOST_LOG(debug) << "[pipewire] Failed to connect to PW core. Error: "sv << errno << "(" << strerror(errno) << ")"sv;
+          pw_thread_loop_unlock(loop);
           return -1;
         }
       } else {
         BOOST_LOG(debug) << "[pipewire] Failed to setup PW context. Error: "sv << errno << "(" << strerror(errno) << ")"sv;
+        if (fd >= 0) {
+          close(fd);  // never reached PipeWire, so it is still ours
+        }
+        pw_thread_loop_unlock(loop);
         return -1;
       }
 
@@ -462,13 +470,13 @@ namespace pipewire {
 
   private:
     struct pw_thread_loop *loop;
-    struct pw_context *context;
-    struct pw_core *core;
-    struct spa_hook core_listener;
+    struct pw_context *context = nullptr;
+    struct pw_core *core = nullptr;
+    struct spa_hook core_listener {};
     struct stream_data_t stream_data;
-    int fd;
-    uint32_t node;
-    uint64_t object_serial;
+    int fd = -1;  ///< The remote fd passed to init(), for logging only: PipeWire owns and closes it.
+    uint32_t node = PW_ID_ANY;
+    uint64_t object_serial = SPA_ID_INVALID;
     bool negotiate_maxframerate_ = true;
 
     struct spa_pod *build_format_parameter(struct spa_pod_builder *b, uint32_t width, uint32_t height, uint32_t refresh_rate, int32_t format, uint64_t *modifiers, int n_modifiers) {
