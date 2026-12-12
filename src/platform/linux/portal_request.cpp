@@ -47,6 +47,11 @@ namespace portal {
   }
 
   main_context_t::~main_context_t() {
+    // Unsubscribing does not free a request's state there and then: GDBus dispatches the destroy
+    // notify later, from this context. Run whatever is pending, or the state (and, through the
+    // subscription's reference, the context itself) leaks with it.
+    while (g_main_context_iteration(ctx_, FALSE)) {
+    }
     g_main_context_pop_thread_default(ctx_);
     g_main_context_unref(ctx_);
   }
