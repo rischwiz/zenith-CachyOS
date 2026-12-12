@@ -797,6 +797,30 @@ function publisher_cmake_args() {
   return 0
 }
 
+# Run a command in the environment an Arch package is meant to build in: the system's tools and
+# libraries, not whatever comes first on the user's PATH. An active conda or virtualenv puts its
+# own python3 there, which namcap (`/usr/bin/env python3 -m namcap`) and the build's Python
+# steps would otherwise pick up and fail with. Arch's own builds use a clean chroot for this.
+#
+# Arguments: [VAR=value ...] command [args ...], as for env(1).
+function arch_system_env() {
+  env -u PYTHONHOME -u PYTHONPATH -u VIRTUAL_ENV \
+    -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u CONDA_EXE -u CONDA_PYTHON_EXE -u CONDA_SHLVL \
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/bin" "$@"
+}
+
+# Run a lint command (namcap) in the system environment. Lint findings are advice, so a failure
+# here warns rather than stopping the package build.
+function arch_lint() {
+  if ! command -v "$1" > /dev/null; then
+    return 0
+  fi
+  if ! arch_system_env "$@"; then
+    echo "Warning: '$*' failed; continuing without it."
+  fi
+  return 0
+}
+
 # Build the Arch package: configure the PKGBUILD for this checkout, then let makepkg build,
 # check and package it from the last commit. The package lands in build/cpack_artifacts, next
 # to where the DEB and RPM go on other distros.
@@ -860,11 +884,9 @@ function run_step_package_arch() {
   fi
 
   pushd "${pkg_dir}" > /dev/null
-    if command -v namcap > /dev/null; then
-      namcap -i PKGBUILD
-    fi
+    arch_lint namcap -i PKGBUILD
     # --cleanbuild: never package objects left over from an older commit
-    env "${makepkg_env[@]}" makepkg --syncdeps --noconfirm --cleanbuild --force
+    arch_system_env "${makepkg_env[@]}" makepkg --syncdeps --noconfirm --cleanbuild --force
   popd > /dev/null
 
   local pkg_file
@@ -874,9 +896,7 @@ function run_step_package_arch() {
     echo "makepkg finished but no package was found in ${artifacts_dir}"
     return 1
   fi
-  if command -v namcap > /dev/null; then
-    namcap "$pkg_file"
-  fi
+  arch_lint namcap "$pkg_file"
   echo "Package: ${pkg_file}"
   echo "Install it with: sudo pacman -U ${pkg_file}"
   return 0
