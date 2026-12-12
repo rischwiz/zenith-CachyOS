@@ -11,11 +11,14 @@
 
   #include <array>
   #include <chrono>
+  #include <cstdlib>
   #include <cstring>
   #include <fcntl.h>
   #include <memory>
   #include <new>
+  #include <optional>
   #include <src/platform/linux/pipewire.cpp>
+  #include <string>
   #include <sys/socket.h>
   #include <thread>
   #include <unistd.h>
@@ -26,6 +29,66 @@ namespace {
   bool fd_is_open(int fd) {
     return fcntl(fd, F_GETFD) != -1;
   }
+
+  /**
+   * @brief Whether a PipeWire context can be created here; it needs client.conf from the
+   * pipewire package, which a build container may not have.
+   */
+  bool context_available() {
+    pw_main_loop *loop = pw_main_loop_new(nullptr);
+    pw_context *context = loop ? pw_context_new(pw_main_loop_get_loop(loop), nullptr, 0) : nullptr;
+    const bool available = context != nullptr;
+    if (context) {
+      pw_context_destroy(context);
+    }
+    if (loop) {
+      pw_main_loop_destroy(loop);
+    }
+    return available;
+  }
+
+  /**
+   * @brief Points PipeWire at a config directory that does not exist, so no context can be
+   * created, and restores the previous setting afterwards.
+   */
+  class missing_config_t {
+  public:
+    /**
+     * @brief Point PIPEWIRE_CONFIG_DIR at a missing directory.
+     */
+    missing_config_t() {
+      if (const char *previous = std::getenv("PIPEWIRE_CONFIG_DIR")) {
+        saved_ = previous;
+      }
+      setenv("PIPEWIRE_CONFIG_DIR", "/nonexistent/zenith-test", 1);
+    }
+
+    /**
+     * @brief Restore PIPEWIRE_CONFIG_DIR.
+     */
+    ~missing_config_t() {
+      if (saved_) {
+        setenv("PIPEWIRE_CONFIG_DIR", saved_->c_str(), 1);
+      } else {
+        unsetenv("PIPEWIRE_CONFIG_DIR");
+      }
+    }
+
+    /**
+     * @brief Deleted: the object owns an environment change.
+     */
+    missing_config_t(const missing_config_t &) = delete;
+
+    /**
+     * @brief Deleted: the object owns an environment change.
+     *
+     * @return Never returns.
+     */
+    missing_config_t &operator=(const missing_config_t &) = delete;
+
+  private:
+    std::optional<std::string> saved_;
+  };
 
   /**
    * @brief PipeWire initialised once for the tests.
@@ -52,7 +115,27 @@ TEST_F(PipewireFdTest, DestroyedWithoutInitReleasesNothing) {
   close(sentinel);
 }
 
+TEST_F(PipewireFdTest, InitClosesTheFdWhenNoContextCanBeCreated) {
+  std::array<int, 2> ends {-1, -1};
+  ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()), 0);
+
+  auto pw = std::make_unique<pipewire::pipewire_t>();
+  {
+    missing_config_t no_config;
+    ASSERT_NE(pw->init(ends[0], PW_ID_ANY, SPA_ID_INVALID, std::make_shared<pipewire::shared_state_t>()), 0);
+  }
+  // The fd never reached PipeWire, so init() had to close it.
+  EXPECT_FALSE(fd_is_open(ends[0])) << "init() leaked the fd it took ownership of";
+
+  // init() must also have released the thread loop lock: stopping the loop would hang otherwise.
+  pw.reset();
+  close(ends[1]);
+}
+
 TEST_F(PipewireFdTest, RemoteFdIsClosedByPipeWireOnly) {
+  if (!context_available()) {
+    GTEST_SKIP() << "no PipeWire client.conf here (the pipewire package is not installed)";
+  }
   std::array<int, 2> ends {-1, -1};
   ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()), 0);
   const int remote = ends[0];
