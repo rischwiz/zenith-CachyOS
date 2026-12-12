@@ -1473,6 +1473,36 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### max_fps_target
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The highest framerate Zenith will stream at, regardless of what the client requests. Use this to fix
+            uneven frame pacing when the host's framerate is not a whole multiple of the client's display refresh:
+            75 FPS into a 60 Hz display, for example, leaves some refreshes showing a stale frame.
+            @note{A clean multiple is usually better than capping: 120 FPS into a 60 Hz display keeps pacing even
+            while halving frame age, at the cost of extra bandwidth and decoding.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            0
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="2">Choices</td>
+        <td>0</td>
+        <td>No cap: stream at the framerate the client requests.</td>
+    </tr>
+    <tr>
+        <td>1-1000</td>
+        <td>Stream at no more than this framerate.</td>
+    </tr>
+</table>
+
 ## Network
 
 ### upnp
