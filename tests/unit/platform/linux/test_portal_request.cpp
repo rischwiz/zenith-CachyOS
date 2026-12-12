@@ -2,12 +2,13 @@
  * @file tests/unit/platform/linux/test_portal_request.cpp
  * @brief Test src/platform/linux/portal_request.*.
  *
- * Runs a fake xdg-desktop-portal on a private session bus (GTestDBus) that can answer a request
+ * Runs a fake xdg-desktop-portal on a private session bus (private_dbus.h) that can answer a request
  * before, after, or instead of returning the Request handle, reproducing the race in which a
  * portal restoring a session from a token emits its Response before the method call returns.
  */
 #ifdef SUNSHINE_BUILD_PORTAL
   #include "../../../tests_common.h"
+  #include "private_dbus.h"
 
   #include <atomic>
   #include <chrono>
@@ -173,17 +174,11 @@ namespace {
   class PortalRequestTest: public ::testing::Test {
   protected:
     void SetUp() override {
-      g_autofree gchar *daemon = g_find_program_in_path("dbus-daemon");
-      if (!daemon) {
-        GTEST_SKIP() << "dbus-daemon is not installed";
+      bus_.emplace();
+      if (!bus_->ok()) {
+        GTEST_SKIP() << "dbus-daemon is not installed or did not start";
       }
-      // g_test_dbus_up() overwrites DBUS_SESSION_BUS_ADDRESS; keep the real one for later tests.
-      if (const char *previous = std::getenv("DBUS_SESSION_BUS_ADDRESS")) {
-        saved_address_ = previous;
-      }
-      bus_ = g_test_dbus_new(G_TEST_DBUS_NONE);
-      g_test_dbus_up(bus_);
-      const std::string address = g_test_dbus_get_bus_address(bus_);
+      const std::string address = bus_->address();
 
       portal_.emplace(address, mode_);
       ASSERT_TRUE(portal_->ok()) << "fake portal could not claim its bus name";
@@ -198,13 +193,7 @@ namespace {
         g_clear_object(&client_);
       }
       portal_.reset();
-      if (bus_) {
-        g_test_dbus_down(bus_);
-        g_clear_object(&bus_);
-        if (saved_address_) {
-          g_setenv("DBUS_SESSION_BUS_ADDRESS", saved_address_->c_str(), TRUE);
-        }
-      }
+      bus_.reset();
     }
 
     /**
@@ -233,10 +222,9 @@ namespace {
     }
 
     std::atomic<mode_e> mode_ {mode_e::early};
-    GTestDBus *bus_ = nullptr;
+    std::optional<test_dbus::private_bus_t> bus_;
     GDBusConnection *client_ = nullptr;
     std::optional<fake_portal_t> portal_;
-    std::optional<std::string> saved_address_;
   };
 }  // namespace
 
