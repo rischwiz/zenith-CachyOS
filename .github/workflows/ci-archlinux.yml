@@ -39,7 +39,8 @@ jobs:
           # The keyring first, on its own: packages signed by newer packager keys would otherwise
           # be checked against the image's older keyring and fail.
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Syu --noconfirm --needed git sudo xorg-server-xvfb
+          # pipewire: its client.conf lets the PipeWire unit tests create a context
+          pacman -Syu --noconfirm --needed git pipewire sudo xorg-server-xvfb
 
       - name: Setup builder user
         shell: bash
