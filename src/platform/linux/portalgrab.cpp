@@ -22,14 +22,11 @@ namespace {
   constexpr uint32_t TYPE_POINTER = 2;
   constexpr uint32_t TYPE_TOUCHSCREEN = 4;
 
-  // Portal D-Bus interface names and paths
-  constexpr const char *PORTAL_NAME = "org.freedesktop.portal.Desktop";
+  // Portal D-Bus interface names and paths (the bus name and Request handling: portal_request.h)
   constexpr const char *PORTAL_PATH = "/org/freedesktop/portal/desktop";
   constexpr const char *REMOTE_DESKTOP_IFACE = "org.freedesktop.portal.RemoteDesktop";
   constexpr const char *SCREENCAST_IFACE = "org.freedesktop.portal.ScreenCast";
-  constexpr const char *REQUEST_IFACE = "org.freedesktop.portal.Request";
 
-  constexpr const char REQUEST_PREFIX[] = "/org/freedesktop/portal/desktop/request/";
   constexpr const char SESSION_PREFIX[] = "/org/freedesktop/portal/desktop/session/";
 }  // namespace
 
@@ -208,11 +205,11 @@ namespace portal {
       if (!conn) {
         return -1;
       }
-      remote_desktop_proxy = g_dbus_proxy_new_sync(conn, G_DBUS_PROXY_FLAGS_NONE, nullptr, PORTAL_NAME, PORTAL_PATH, REMOTE_DESKTOP_IFACE, nullptr, nullptr);
+      remote_desktop_proxy = g_dbus_proxy_new_sync(conn, G_DBUS_PROXY_FLAGS_NONE, nullptr, portal::PORTAL_BUS_NAME, PORTAL_PATH, REMOTE_DESKTOP_IFACE, nullptr, nullptr);
       if (!remote_desktop_proxy) {
         return -1;
       }
-      screencast_proxy = g_dbus_proxy_new_sync(conn, G_DBUS_PROXY_FLAGS_NONE, nullptr, PORTAL_NAME, PORTAL_PATH, SCREENCAST_IFACE, nullptr, nullptr);
+      screencast_proxy = g_dbus_proxy_new_sync(conn, G_DBUS_PROXY_FLAGS_NONE, nullptr, portal::PORTAL_BUS_NAME, PORTAL_PATH, SCREENCAST_IFACE, nullptr, nullptr);
       if (!screencast_proxy) {
         return -1;
       }
