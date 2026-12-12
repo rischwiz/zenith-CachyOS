@@ -128,34 +128,37 @@ CUDA is used for NVFBC capture.
 ```
 
 #### ArchLinux
-
-> [!CAUTION]
-> Use AUR packages at your own risk.
+Covers Arch Linux and Arch-based distros such as CachyOS, EndeavourOS and Manjaro.
 
 ##### Install Prebuilt Packages
-Follow the instructions at LizardByte's [pacman-repo](https://github.com/LizardByte/pacman-repo) to add
-the repository. Then run the following command.
+Download `zenith-{version}-1-x86_64.pkg.tar.zst` from the
+[latest release](https://github.com/jacksonpate/zenith/releases/latest) and run the following commands.
 ```bash
-pacman -S sunshine
+sudo pacman -U ./zenith-{version}-1-x86_64.pkg.tar.zst
+systemctl --user enable --now app-io.github.jacksonpate.Zenith.service
 ```
 
-##### Install PKGBUILD Archive
-Open terminal and run the following command.
+The package is built with CUDA, so NVENC can capture without copying through system memory on
+NVIDIA GPUs. For AMD or Intel encoding install `libva` drivers (`mesa` for AMD,
+`intel-media-driver` for Intel).
+
+##### Build the Package
+From a clone of the repository, run the following as a normal user (not root).
 ```bash
-wget https://github.com/LizardByte/Sunshine/releases/latest/download/sunshine.pkg.tar.gz
-tar -xvf sunshine.pkg.tar.gz
-cd sunshine
-
-# install optional dependencies
-pacman -S cuda  # Nvidia GPU encoding support
-pacman -S libva-mesa-driver  # AMD GPU encoding support
-
-makepkg -si
+./scripts/linux_build.sh
+sudo pacman -U build/cpack_artifacts/zenith-*.pkg.tar.zst
+systemctl --user enable --now app-io.github.jacksonpate.Zenith.service
 ```
+
+The script installs the build dependencies with pacman and builds the package with `makepkg` from
+`packaging/linux/Arch/PKGBUILD`. It builds the last commit, so commit any local changes first.
+On x86_64 it also installs Arch's `cuda` package, which is needed only to build (2.6 GB); pass
+`--skip-cuda` to leave it out on machines without an NVIDIA GPU.
 
 ##### Uninstall
 ```bash
-pacman -R sunshine
+systemctl --user disable --now app-io.github.jacksonpate.Zenith.service
+sudo pacman -R zenith
 ```
 
 #### Debian/Ubuntu

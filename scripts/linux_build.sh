@@ -19,6 +19,7 @@ cuda_system_package=0
 cuda_system_package_name=""
 force_cuda_runfile=0
 num_processors=$(nproc)
+num_processors_set=0
 publisher_name="Third Party Publisher"
 publisher_website=""
 publisher_issue_url="https://github.com/jacksonpate/zenith/issues"
@@ -136,6 +137,12 @@ function detect_nvcc_path() {
     return 0
   fi
 
+  # Arch's cuda package installs here and adds it to PATH only in login shells
+  if [[ "$distro" == "arch" ]] && [[ -x "/opt/cuda/bin/nvcc" ]]; then
+    echo "/opt/cuda/bin/nvcc"
+    return 0
+  fi
+
   # Then check for locally installed CUDA in build directory
   if [[ -f "${build_dir}/cuda/bin/nvcc" ]]; then
     echo "${build_dir}/cuda/bin/nvcc"
@@ -165,12 +172,72 @@ function setup_nvm_environment() {
   return 0
 }
 
+# Select the compiler. Distros that need a specific gcc set gcc_version and get gcc-<version>;
+# Arch builds with its current system gcc, as its packages do.
+function set_compiler_env() {
+  if [[ -n "$gcc_version" ]]; then
+    export CC="gcc-${gcc_version}"
+    export CXX="g++-${gcc_version}"
+  else
+    export CC="gcc"
+    export CXX="g++"
+  fi
+  return 0
+}
+
+# The host compiler for nvcc. Arch's cuda package has at times pinned an older gcc (gcc13,
+# gcc14, ...) that nvcc requires; when it does, use that one rather than the system gcc.
+function cuda_host_compiler() {
+  if [[ "$distro" == "arch" ]]; then
+    local pinned
+    pinned=$(LC_ALL=C pacman -Qi cuda 2>/dev/null | grep -Pom1 '^Depends On\s*:.*\bgcc\K[0-9]+\b' || true)
+    if [[ -n "$pinned" ]]; then
+      echo "gcc-${pinned}"
+      return 0
+    fi
+  fi
+  echo "${CC}"
+  return 0
+}
+
+# Version for the Arch package. pkgver may not contain '-', so instead of the "-<sha>" suffix
+# build_version.cmake would add, use Arch's VCS form: <version>.r<commits>.g<sha>. The project's
+# old v0.x tags are inherited from upstream Sunshine and name unrelated commits, so the base is
+# the version CMakeLists.txt declares, and only an exact v<version> tag on HEAD drops the suffix.
+function arch_package_version() {
+  local repo_dir=$1
+  local base
+  base=$(sed -n 's/^project([^ ]* VERSION \([0-9][0-9.]*\).*/\1/p' "${repo_dir}/CMakeLists.txt" | head -n1)
+  if [[ -z "$base" ]]; then
+    echo "Could not read the project version from ${repo_dir}/CMakeLists.txt" >&2
+    return 1
+  fi
+
+  local head tag_commit
+  head=$(git -C "$repo_dir" rev-parse HEAD)
+  tag_commit=$(git -C "$repo_dir" rev-parse -q --verify "refs/tags/v${base}^{commit}" 2>/dev/null || true)
+  if [[ "$tag_commit" == "$head" ]]; then
+    echo "$base"
+  else
+    echo "${base}.r$(git -C "$repo_dir" rev-list --count HEAD).g$(git -C "$repo_dir" rev-parse --short=7 HEAD)"
+  fi
+  return 0
+}
+
 function _usage() {
   local exit_code=$1
 
   cat <<EOF
 This script installs the dependencies and builds the project.
-The script is intended to be run on a Debian-based or Fedora-based system.
+The script is intended to be run on a Debian-based, Fedora-based or Arch-based system.
+
+On Arch-based systems (Arch Linux, CachyOS, EndeavourOS, Manjaro, ...) the package is built with
+makepkg from packaging/linux/Arch/PKGBUILD, so run the script as a normal user with sudo rights,
+not as root. The "all" step installs the dependencies and builds the package with makepkg, which
+does its own configure and build; pass --skip-package for a development build in ./build instead.
+CUDA comes from the distro's cuda package rather than the NVIDIA runfile, and is skipped on
+aarch64, where Arch Linux ARM does not package it. makepkg builds the last commit: uncommitted
+changes are not included in the package.
 
 Usage:
   $0 [options]
@@ -191,7 +258,7 @@ Options:
   --skip-cleanup           Do not restore the original gcc alternatives, or the math-vector.h file.
   --skip-cuda              Skip CUDA installation.
   --skip-libva             Skip libva installation. This will automatically be enabled if passing --appimage-build.
-  --skip-package           Skip creating DEB, or RPM package.
+  --skip-package           Skip creating the DEB, RPM, or Arch package.
   --ubuntu-test-repo       Install ppa:ubuntu-toolchain-r/test repo on Ubuntu.
   --step                   Which step(s) to run: deps, cmake, validation, build, package, cleanup, or all (default: all)
 
@@ -200,7 +267,7 @@ Steps:
   cmake                    Run cmake configure only
   validation               Run validation commands only
   build                    Build the project only
-  package                  Create packages only
+  package                  Create packages only (on Arch: configure the PKGBUILD and run makepkg)
   cleanup                  Cleanup alternatives and backups only
   all                      Run all steps (default)
 EOF
@@ -231,6 +298,7 @@ while getopts ":hs-:" opt; do
           ;;
         num-processors=*)
           num_processors="${OPTARG#*=}"
+          num_processors_set=1
           ;;
         publisher-name=*)
           publisher_name="${OPTARG#*=}"
@@ -268,57 +336,31 @@ shift $((OPTIND -1))
 dependencies=()
 
 function add_arch_deps() {
-  dependencies+=(
-    'appstream-glib'
-    'avahi'
-    'base-devel'
-    'cmake'
-    'curl'
-    'doxygen'
-    "gcc${gcc_version}"
-    "gcc${gcc_version}-libs"
-    'git'
-    'graphviz'
-    'libcap'
-    'libdrm'
-    'libevdev'
-    'libmfx'
-    'libnotify'
-    'libpulse'
-    'libva'
-    'libx11'
-    'libxcb'
-    'libxfixes'
-    'libxrandr'
-    'libxtst'
-    'miniupnpc'
-    'ninja'
-    'nodejs'
-    'npm'
-    'numactl'
-    'openssl'
-    'opus'
-    'python-jinja'  # glad OpenGL/EGL loader generator
-    'python-setuptools'  # glad OpenGL/EGL loader generated, v2.0.0
-    'qt6-base'
-    'qt6-svg'
-    'shaderc'
-    'udev'
-    'vulkan-icd-loader'
-    'wayland'
-  )
-
-  if [[ "$skip_libva" == 0 ]]; then
-    dependencies+=(
-      "libva"  # VA-API
-    )
-  fi
-
+  # The PKGBUILD is the one list of what Zenith needs on Arch; read it rather than keep a copy
+  # here that drifts. Its arrays are plain literals, so the unconfigured template works.
+  local pkgbuild="${script_dir}/../packaging/linux/Arch/PKGBUILD"
+  local use_cuda="false"
   if [[ "$skip_cuda" == 0 ]]; then
-    dependencies+=(
-      "cuda"  # VA-API
-    )
+    use_cuda="true"
   fi
+
+  local pkgbuild_deps=()
+  mapfile -t pkgbuild_deps < <(
+    _use_cuda="$use_cuda" CARCH="$architecture" bash -c \
+      'source "$1" >/dev/null 2>&1; printf "%s\n" "${depends[@]}" "${makedepends[@]}"' \
+      _ "$pkgbuild"
+  )
+  if [[ "${#pkgbuild_deps[@]}" == 0 ]]; then
+    echo "Could not read the dependencies from $pkgbuild"
+    return 1
+  fi
+
+  dependencies+=(
+    'base-devel'  # makepkg and the toolchain
+    'namcap'  # PKGBUILD and package linting in the package step
+    'ninja'  # the generator for the development build (--skip-package)
+    "${pkgbuild_deps[@]}"
+  )
   return 0
 }
 
@@ -563,7 +605,7 @@ function check_version() {
   elif [[ "$distro" == "fedora" ]]; then
     installed_version=$(rpm -q --queryformat '%{VERSION}' "$package_name" 2>/dev/null)
   elif [[ "$distro" == "arch" ]]; then
-    installed_version=$(pacman -Q "$package_name" | awk '{print $2}' )
+    installed_version=$(pacman -Q "$package_name" 2>/dev/null | awk '{print $2}')
   else
     echo "Unsupported Distro"
     return 1
@@ -610,9 +652,10 @@ function run_step_deps() {
     source ~/.bashrc
   fi
 
-  #set gcc version based on distros
-  export CC=gcc-${gcc_version}
-  export CXX=g++-${gcc_version}
+  # Arch's cuda package puts nvcc on PATH only for new login shells (its profile.d script needs
+  # /etc/profile's append_path, so it cannot be sourced alone); detect_nvcc_path looks in
+  # /opt/cuda directly instead.
+  set_compiler_env
 
   # compile cmake if the version is too low
   if ! check_version "cmake" "$cmake_min" "inf"; then
@@ -662,8 +705,8 @@ function run_step_deps() {
     nvm use node
   fi
 
-  # run the cuda install
-  if [[ "$skip_cuda" == 0 ]]; then
+  # run the cuda install (on Arch the cuda package was installed with the other dependencies)
+  if [[ "$skip_cuda" == 0 ]] && [[ "$distro" != "arch" ]]; then
     install_cuda
   fi
   return 0
@@ -689,9 +732,7 @@ function run_step_cmake() {
     fi
   fi
 
-  #set gcc version based on distros
-  export CC=gcc-${gcc_version}
-  export CXX=g++-${gcc_version}
+  set_compiler_env
 
   # prepare CMAKE args
   cmake_args=(
@@ -714,16 +755,9 @@ function run_step_cmake() {
     cmake_args+=("-DSUNSHINE_BUILD_APPIMAGE=ON")
   fi
 
-  # Publisher metadata
-  if [[ -n "$publisher_name" ]]; then
-    cmake_args+=("-DSUNSHINE_PUBLISHER_NAME='${publisher_name}'")
-  fi
-  if [[ -n "$publisher_website" ]]; then
-    cmake_args+=("-DSUNSHINE_PUBLISHER_WEBSITE='${publisher_website}'")
-  fi
-  if [[ -n "$publisher_issue_url" ]]; then
-    cmake_args+=("-DSUNSHINE_PUBLISHER_ISSUE_URL='${publisher_issue_url}'")
-  fi
+  # Publisher metadata. Each element is already one argument, so no inner quotes: they would
+  # end up inside the cached values.
+  publisher_cmake_args
 
   # Handle doxygen docs flag
   if ! check_version "${DOXYGEN}" "$doxygen_min" "$doxygen_max" && [[ "${SUNSHINE_COMPILE_DOXYGEN}" != "true" ]]; then
@@ -735,7 +769,7 @@ function run_step_cmake() {
     cmake_args+=("-DSUNSHINE_ENABLE_CUDA=ON")
     if [[ -n "$nvcc_path" ]]; then
       cmake_args+=("-DCMAKE_CUDA_COMPILER:PATH=$nvcc_path")
-      cmake_args+=("-DCMAKE_CUDA_HOST_COMPILER=gcc-${gcc_version}")
+      cmake_args+=("-DCMAKE_CUDA_HOST_COMPILER=$(cuda_host_compiler)")
     fi
   else
     cmake_args+=("-DSUNSHINE_ENABLE_CUDA=OFF")
@@ -746,6 +780,101 @@ function run_step_cmake() {
   echo "cmake args:"
   echo "${cmake_args[@]}"
   cmake "${cmake_args[@]}"
+  return 0
+}
+
+# Append the publisher metadata options to cmake_args.
+function publisher_cmake_args() {
+  if [[ -n "$publisher_name" ]]; then
+    cmake_args+=("-DSUNSHINE_PUBLISHER_NAME=${publisher_name}")
+  fi
+  if [[ -n "$publisher_website" ]]; then
+    cmake_args+=("-DSUNSHINE_PUBLISHER_WEBSITE=${publisher_website}")
+  fi
+  if [[ -n "$publisher_issue_url" ]]; then
+    cmake_args+=("-DSUNSHINE_PUBLISHER_ISSUE_URL=${publisher_issue_url}")
+  fi
+  return 0
+}
+
+# Build the Arch package: configure the PKGBUILD for this checkout, then let makepkg build,
+# check and package it from the last commit. The package lands in build/cpack_artifacts, next
+# to where the DEB and RPM go on other distros.
+function run_step_package_arch() {
+  local repo_dir
+  repo_dir=$(readlink -f "${script_dir}/..")
+  local pkg_dir="${build_dir}/archlinux"
+  local artifacts_dir="${build_dir}/cpack_artifacts"
+
+  if [[ -n "$(git -C "$repo_dir" status --porcelain --untracked-files=no --ignore-submodules)" ]]; then
+    echo "Warning: the working tree has uncommitted changes. makepkg builds the last commit"
+    echo "($(git -C "$repo_dir" rev-parse --short HEAD)), so they will not be in the package."
+  fi
+
+  local pkg_version
+  if [[ -n "${BUILD_VERSION:-}" ]]; then
+    # pkgver may not contain '-'. Dropping it follows Arch's form for pre-releases: a v1.0.0-rc1
+    # tag becomes 1.0.0rc1, which pacman orders before 1.0.0.
+    pkg_version="${BUILD_VERSION#v}"
+    pkg_version="${pkg_version//-/}"
+  else
+    pkg_version=$(arch_package_version "$repo_dir")
+  fi
+  echo "Package version: ${pkg_version}"
+
+  # A fresh configure every time: the PKGBUILD bakes in the commit and version.
+  rm -rf "${pkg_dir}/configure"
+  mkdir -p "${pkg_dir}" "${artifacts_dir}"
+  cmake_args=(
+    "-S=${repo_dir}"
+    "-B=${pkg_dir}/configure"
+    "-DSUNSHINE_CONFIGURE_ONLY=ON"
+    "-DSUNSHINE_CONFIGURE_PKGBUILD=ON"
+  )
+  publisher_cmake_args
+  BRANCH="$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD)" \
+    BUILD_VERSION="$pkg_version" \
+    CLONE_URL="file://${repo_dir}" \
+    COMMIT="$(git -C "$repo_dir" rev-parse HEAD)" \
+    cmake "${cmake_args[@]}"
+  cp "${pkg_dir}/configure/PKGBUILD" "${pkg_dir}/configure/zenith.install" "${pkg_dir}/"
+
+  local use_cuda="false"
+  if [[ "$skip_cuda" == 0 ]]; then
+    use_cuda="true"
+  fi
+
+  local makepkg_env=(
+    "_use_cuda=${use_cuda}"
+    "_run_unit_tests=${_run_unit_tests:-false}"
+    "_werror=${_werror:-false}"
+    "PKGDEST=${artifacts_dir}"
+  )
+  # makepkg.conf sets the build parallelism; override it only when asked to.
+  if [[ "$num_processors_set" == 1 ]]; then
+    makepkg_env+=("CMAKE_BUILD_PARALLEL_LEVEL=${num_processors}")
+  fi
+
+  pushd "${pkg_dir}" > /dev/null
+    if command -v namcap > /dev/null; then
+      namcap -i PKGBUILD
+    fi
+    # --cleanbuild: never package objects left over from an older commit
+    env "${makepkg_env[@]}" makepkg --syncdeps --noconfirm --cleanbuild --force
+  popd > /dev/null
+
+  local pkg_file
+  pkg_file=$(find "${artifacts_dir}" -maxdepth 1 -name "zenith-${pkg_version}-*.pkg.tar.*" \
+    ! -name "zenith-debug-*" ! -name "*.sig" | head -n1)
+  if [[ -z "$pkg_file" ]]; then
+    echo "makepkg finished but no package was found in ${artifacts_dir}"
+    return 1
+  fi
+  if command -v namcap > /dev/null; then
+    namcap "$pkg_file"
+  fi
+  echo "Package: ${pkg_file}"
+  echo "Install it with: sudo pacman -U ${pkg_file}"
   return 0
 }
 
@@ -780,7 +909,9 @@ function run_step_package() {
 
   # Create the package
   if [[ "$skip_package" == 0 ]]; then
-    if [[ "$distro" == "debian" ]] || [[ "$distro" == "ubuntu" ]]; then
+    if [[ "$distro" == "arch" ]]; then
+      run_step_package_arch
+    elif [[ "$distro" == "debian" ]] || [[ "$distro" == "ubuntu" ]]; then
       cpack -G DEB --config ./build/CPackConfig.cmake
     elif [[ "$distro" == "fedora" ]]; then
       cpack -G RPM --config ./build/CPackConfig.cmake
@@ -821,10 +952,16 @@ function run_install() {
       ;;
     all)
       run_step_deps
-      run_step_cmake
-      run_step_validation
-      run_step_build
-      run_step_package
+      if [[ "$distro" == "arch" ]] && [[ "$skip_package" == 0 ]]; then
+        # makepkg configures, validates, builds and checks on its own; a separate build first
+        # would compile everything twice.
+        run_step_package
+      else
+        run_step_cmake
+        run_step_validation
+        run_step_build
+        run_step_package
+      fi
       run_step_cleanup
       ;;
     *)
@@ -839,13 +976,19 @@ function run_install() {
 # Determine the OS and call the appropriate function
 cat /etc/os-release
 
-if grep -q "Arch Linux" /etc/os-release; then
+# os-release fields, read in a subshell so its variables stay out of this script
+os_id=$(. /etc/os-release && echo "${ID:-}")
+os_id_like=$(. /etc/os-release && echo "${ID_LIKE:-}")
+
+if [[ "$os_id" == "arch" ]] || [[ " ${os_id_like} " == *" arch "* ]]; then
+  # Arch Linux and derivatives: CachyOS, EndeavourOS, Manjaro, Garuda, Arch Linux ARM, ...
   distro="arch"
   version=""
   package_update_command="${sudo_cmd} pacman -Syu --noconfirm"
-  package_install_command="${sudo_cmd} pacman -Sy --needed"
+  # -S without -y: the update command just synced and upgraded, so this is no partial upgrade
+  package_install_command="${sudo_cmd} pacman -S --needed --noconfirm"
   nvm_node=0
-  gcc_version="14"
+  gcc_version=""  # the system gcc, as Arch packages use
 elif grep -q "Debian GNU/Linux 12 (bookworm)" /etc/os-release; then
   distro="debian"
   version="12"
@@ -953,6 +1096,21 @@ fi
 
 architecture=$(uname -m)
 
+if [[ "$distro" == "arch" ]]; then
+  if [[ "$EUID" == 0 ]] && [[ "$skip_package" == 0 ]] && [[ "$step" =~ ^(all|package)$ ]]; then
+    echo "makepkg refuses to run as root. Run this script as a normal user with sudo rights."
+    exit 1
+  fi
+  if [[ "$force_cuda_runfile" == 1 ]]; then
+    echo "--cuda-runfile is not supported on Arch-based distros; the cuda package is used instead."
+    exit 1
+  fi
+  if [[ "$architecture" == "${AARCH64}" ]] && [[ "$skip_cuda" == 0 ]]; then
+    echo "Arch Linux ARM does not package CUDA; building without it."
+    skip_cuda=1
+  fi
+fi
+
 echo "Detected Distro: $distro"
 echo "Detected Version: $version"
 echo "Detected Architecture: $architecture"
@@ -964,9 +1122,10 @@ fi
 
 # export variables for github actions ci
 if [[ -f "$GITHUB_ENV" ]]; then
+  set_compiler_env
   {
-    echo "CC=gcc-${gcc_version}"
-    echo "CXX=g++-${gcc_version}"
+    echo "CC=${CC}"
+    echo "CXX=${CXX}"
     echo "GCC_VERSION=${gcc_version}"
   } >> "$GITHUB_ENV"
 fi

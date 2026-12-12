@@ -16,6 +16,31 @@
 > It is easy to miss otherwise: it is one warning line at startup, and its only symptom is a
 > frame rate that will not climb.
 
+## Arch Linux, CachyOS and other Arch-based distros
+
+`scripts/linux_build.sh` recognises any distro whose `/etc/os-release` says `ID=arch` or
+`ID_LIKE=arch`, and builds a pacman package with `makepkg` from `packaging/linux/Arch/PKGBUILD`.
+Run it as a normal user with sudo rights; makepkg refuses root.
+
+```bash
+./scripts/linux_build.sh                 # deps + makepkg; the package lands in build/cpack_artifacts/
+sudo pacman -U build/cpack_artifacts/zenith-*.pkg.tar.zst
+systemctl --user enable --now app-io.github.jacksonpate.Zenith.service
+```
+
+- **What gets built.** makepkg clones the checkout's last commit, so uncommitted changes are
+  left out (the script warns). The version is the one `CMakeLists.txt` declares plus Arch's VCS
+  suffix, e.g. `0.3.0.r3520.g327dd22`; `BUILD_VERSION=1.2.3` overrides it.
+- **CUDA** comes from Arch's `cuda` package, installed on x86_64 unless `--skip-cuda` is given.
+  It is a build dependency only. On aarch64 (Arch Linux ARM) CUDA is skipped.
+- **Compiler and flags** are the system gcc and `/etc/makepkg.conf`'s `CFLAGS`, `MAKEFLAGS` and
+  LTO setting, like any Arch package. `--num-processors=N` overrides the parallelism.
+- **Warnings** are not errors in the package (`_werror=true` makes them so, as CI does), so a
+  newer gcc or library on a rolling release does not break a user's build.
+- **Unit tests** run in makepkg's `check()` with `_run_unit_tests=true` in the environment.
+- **Development builds**: `--skip-package` runs the usual cmake/ninja build into `./build`
+  instead, with the same dependencies; `--step=cmake|validation|build` work as on other distros.
+
 ## Linux Mint 22.x / Ubuntu 24.04, NVIDIA
 
 Reference recipe for the dev box (`pate-pc-lm`: Mint 22.3, GTX 1660 Ti, system CUDA 12.0
