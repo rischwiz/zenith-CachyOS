@@ -247,6 +247,18 @@ TEST(PortalMainContextTest, IsThreadDefaultOnlyWhileAlive) {
   EXPECT_EQ(g_main_context_get_thread_default(), before);
 }
 
+TEST_F(PortalRequestTest, ContextDestructionRunsPendingUnsubscribeCleanup) {
+  GMainContext *ctx = nullptr;
+  {
+    portal::main_context_t context;
+    ctx = g_main_context_ref(context.get());
+    // Dropped unanswered: GDBus queues its subscription's destroy notify on the context.
+    portal::request_t request(client_, context.get());
+  }
+  EXPECT_FALSE(g_main_context_pending(ctx)) << "request state left undispatched on the context";
+  g_main_context_unref(ctx);
+}
+
 TEST_F(PortalRequestTest, TokensAreUniqueAndPathMatchesConnection) {
   portal::main_context_t context;
   portal::request_t first(client_, context.get());

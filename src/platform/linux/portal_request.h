@@ -71,7 +71,8 @@ namespace portal {
     main_context_t();
 
     /**
-     * @brief Pop the context from the calling thread and release it.
+     * @brief Dispatch what is still pending on the context, then pop it from the calling thread
+     * and release it.
      */
     ~main_context_t();
 
