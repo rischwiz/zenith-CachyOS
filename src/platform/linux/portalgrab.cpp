@@ -7,6 +7,7 @@
 
 // local includes
 #include "pipewire.cpp"
+#include "portal_request.h"
 
 namespace {
   // Portal configuration constants
@@ -105,15 +106,6 @@ namespace portal {
     static std::string get_file_path() {
       return platf::appdata().string() + "/portal_token";
     }
-  };
-
-  /**
-   * @brief DBus response loop and response variant for portal calls.
-   */
-  struct dbus_response_t {
-    GMainLoop *loop;  ///< GLib main loop waiting for a portal response signal.
-    GVariant *response;  ///< DBus response payload returned by the portal.
-    guint subscription_id;  ///< Subscription ID.
   };
 
   /**
@@ -234,20 +226,23 @@ namespace portal {
      * @return 0 when a portal session is ready; nonzero when D-Bus or portal setup fails.
      */
     int connect_to_portal() {
-      g_autoptr(GMainLoop) loop = g_main_loop_new(nullptr, FALSE);
+      // A private context keeps the portal handshake independent of any loop that owns the
+      // global default context (the Qt system tray does), which would otherwise starve it.
+      main_context_t context;
+      GMainContext *ctx = context.get();
       g_autofree gchar *session_path = nullptr;
       g_autofree gchar *session_token = nullptr;
       create_session_path(conn, nullptr, &session_token);
 
       // Try combined RemoteDesktop + ScreenCast session first
-      bool use_screencast_only = !try_remote_desktop_session(loop, &session_path, session_token);
+      bool use_screencast_only = !try_remote_desktop_session(ctx, &session_path, session_token);
 
       // Fall back to ScreenCast-only if RemoteDesktop failed
-      if (use_screencast_only && try_screencast_only_session(loop, &session_path) < 0) {
+      if (use_screencast_only && try_screencast_only_session(ctx, &session_path) < 0) {
         return -1;
       }
 
-      if (start_portal_session(loop, session_path, pipewire_streams, use_screencast_only) < 0) {
+      if (start_portal_session(ctx, session_path, pipewire_streams, use_screencast_only) < 0) {
         return -1;
       }
 
@@ -263,24 +258,24 @@ namespace portal {
     /**
      * @brief Try to create a RemoteDesktop portal session.
      *
-     * @param loop GLib main loop associated with the portal request.
+     * @param ctx Main context the portal responses are dispatched on.
      * @param session_path Session path.
      * @param session_token Session token.
      * @return True when the portal request or state check succeeds.
      */
-    bool try_remote_desktop_session(GMainLoop *loop, gchar **session_path, const gchar *session_token) {
-      if (create_portal_session(loop, session_path, session_token, false) < 0) {
+    bool try_remote_desktop_session(GMainContext *ctx, gchar **session_path, const gchar *session_token) {
+      if (create_portal_session(ctx, session_path, session_token, false) < 0) {
         return false;
       }
 
-      if (select_remote_desktop_devices(loop, *session_path) < 0) {
+      if (select_remote_desktop_devices(ctx, *session_path) < 0) {
         BOOST_LOG(warning) << "[portalgrab] RemoteDesktop.SelectDevices failed, falling back to ScreenCast-only mode"sv;
         g_free(*session_path);
         *session_path = nullptr;
         return false;
       }
 
-      if (select_screencast_sources(loop, *session_path, false) < 0) {
+      if (select_screencast_sources(ctx, *session_path, false) < 0) {
         BOOST_LOG(warning) << "[portalgrab] ScreenCast.SelectSources failed with RemoteDesktop session, trying ScreenCast-only mode"sv;
         g_free(*session_path);
         *session_path = nullptr;
@@ -294,17 +289,17 @@ namespace portal {
     /**
      * @brief Create a screencast-only portal session without remote-desktop control.
      *
-     * @param loop GLib main loop associated with the portal request.
+     * @param ctx Main context the portal responses are dispatched on.
      * @param session_path Session path.
      * @return 0 when the portal returns a session path; nonzero on request failure.
      */
-    int try_screencast_only_session(GMainLoop *loop, gchar **session_path) {
+    int try_screencast_only_session(GMainContext *ctx, gchar **session_path) {
       g_autofree gchar *new_session_token = nullptr;
       create_session_path(conn, nullptr, &new_session_token);
-      if (create_portal_session(loop, session_path, new_session_token, true) < 0) {
+      if (create_portal_session(ctx, session_path, new_session_token, true) < 0) {
         return -1;
       }
-      if (select_screencast_sources(loop, *session_path, true) < 0) {
+      if (select_screencast_sources(ctx, *session_path, true) < 0) {
         g_free(*session_path);
         *session_path = nullptr;
         return -1;
@@ -353,20 +348,16 @@ namespace portal {
     GDBusProxy *remote_desktop_proxy;
     std::string session_handle;
 
-    int create_portal_session(GMainLoop *loop, gchar **session_path_out, const gchar *session_token, bool use_screencast) {
+    int create_portal_session(GMainContext *ctx, gchar **session_path_out, const gchar *session_token, bool use_screencast) {
       GDBusProxy *proxy = use_screencast ? screencast_proxy : remote_desktop_proxy;
       const char *session_type = use_screencast ? "ScreenCast" : "RemoteDesktop";
 
-      dbus_response_t response = {
-        nullptr,
-      };
-      g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+      request_t request(conn, ctx);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(a{sv})"));
       g_variant_builder_open(&builder, G_VARIANT_TYPE("a{sv}"));
-      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request_token));
+      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request.token().c_str()));
       g_variant_builder_add(&builder, "{sv}", "session_handle_token", g_variant_new_string(session_token));
       g_variant_builder_close(&builder);
 
@@ -379,13 +370,13 @@ namespace portal {
       }
 
       const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      g_variant_get(reply, "(&o)", &request_path);
+      request.track(request_path);
 
-      g_autoptr(GVariant) create_response = dbus_response_wait(&response);
+      g_autoptr(GVariant) create_response = request.wait();
 
       if (!create_response) {
-        BOOST_LOG(error) << "[portalgrab] " << session_type << " CreateSession: no response received"sv;
+        BOOST_LOG(error) << "[portalgrab] " << session_type << " CreateSession: no response received within "sv << REQUEST_TIMEOUT.count() << " ms"sv;
         return -1;
       }
 
@@ -419,18 +410,14 @@ namespace portal {
       return 0;
     }
 
-    int select_remote_desktop_devices(GMainLoop *loop, const gchar *session_path) {
-      dbus_response_t response = {
-        nullptr,
-      };
-      g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+    int select_remote_desktop_devices(GMainContext *ctx, const gchar *session_path) {
+      request_t request(conn, ctx);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(oa{sv})"));
       g_variant_builder_add(&builder, "o", session_path);
       g_variant_builder_open(&builder, G_VARIANT_TYPE("a{sv}"));
-      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request_token));
+      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request.token().c_str()));
       g_variant_builder_add(&builder, "{sv}", "types", g_variant_new_uint32(TYPE_KEYBOARD | TYPE_POINTER | TYPE_TOUCHSCREEN));
       g_variant_builder_add(&builder, "{sv}", "persist_mode", g_variant_new_uint32(PERSIST_UNTIL_REVOKED));
       if (!restore_token_t::empty()) {
@@ -447,13 +434,13 @@ namespace portal {
       }
 
       const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      g_variant_get(reply, "(&o)", &request_path);
+      request.track(request_path);
 
-      g_autoptr(GVariant) devices_response = dbus_response_wait(&response);
+      g_autoptr(GVariant) devices_response = request.wait();
 
       if (!devices_response) {
-        BOOST_LOG(error) << "[portalgrab] SelectDevices: no response received"sv;
+        BOOST_LOG(error) << "[portalgrab] SelectDevices: no response received within "sv << REQUEST_TIMEOUT.count() << " ms"sv;
         return -1;
       }
 
@@ -469,18 +456,14 @@ namespace portal {
       return 0;
     }
 
-    int select_screencast_sources(GMainLoop *loop, const gchar *session_path, bool persist) {
-      dbus_response_t response = {
-        nullptr,
-      };
-      g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+    int select_screencast_sources(GMainContext *ctx, const gchar *session_path, bool persist) {
+      request_t request(conn, ctx);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(oa{sv})"));
       g_variant_builder_add(&builder, "o", session_path);
       g_variant_builder_open(&builder, G_VARIANT_TYPE("a{sv}"));
-      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request_token));
+      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request.token().c_str()));
       g_variant_builder_add(&builder, "{sv}", "types", g_variant_new_uint32(SOURCE_TYPE_MONITOR));
       g_variant_builder_add(&builder, "{sv}", "cursor_mode", g_variant_new_uint32(CURSOR_MODE_EMBEDDED));
       g_variant_builder_add(&builder, "{sv}", "multiple", g_variant_new_boolean(TRUE));
@@ -500,13 +483,13 @@ namespace portal {
       }
 
       const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      g_variant_get(reply, "(&o)", &request_path);
+      request.track(request_path);
 
-      g_autoptr(GVariant) sources_response = dbus_response_wait(&response);
+      g_autoptr(GVariant) sources_response = request.wait();
 
       if (!sources_response) {
-        BOOST_LOG(error) << "[portalgrab] SelectSources: no response received"sv;
+        BOOST_LOG(error) << "[portalgrab] SelectSources: no response received within "sv << REQUEST_TIMEOUT.count() << " ms"sv;
         return -1;
       }
 
@@ -522,22 +505,18 @@ namespace portal {
       return 0;
     }
 
-    int start_portal_session(GMainLoop *loop, const gchar *session_path, std::vector<pipewire_streaminfo_t> &out_pipewire_streams, bool use_screencast) {
+    int start_portal_session(GMainContext *ctx, const gchar *session_path, std::vector<pipewire_streaminfo_t> &out_pipewire_streams, bool use_screencast) {
       GDBusProxy *proxy = use_screencast ? screencast_proxy : remote_desktop_proxy;
       const char *session_type = use_screencast ? "ScreenCast" : "RemoteDesktop";
 
-      dbus_response_t response = {
-        nullptr,
-      };
-      g_autofree gchar *request_token = nullptr;
-      create_request_path(conn, nullptr, &request_token);
+      request_t request(conn, ctx);
 
       GVariantBuilder builder;
       g_variant_builder_init(&builder, G_VARIANT_TYPE("(osa{sv})"));
       g_variant_builder_add(&builder, "o", session_path);
       g_variant_builder_add(&builder, "s", "");  // parent_window
       g_variant_builder_open(&builder, G_VARIANT_TYPE("a{sv}"));
-      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request_token));
+      g_variant_builder_add(&builder, "{sv}", "handle_token", g_variant_new_string(request.token().c_str()));
       g_variant_builder_close(&builder);
 
       g_autoptr(GError) err = nullptr;
@@ -548,13 +527,13 @@ namespace portal {
       }
 
       const gchar *request_path = nullptr;
-      g_variant_get(reply, "(o)", &request_path);
-      dbus_response_init(&response, loop, conn, request_path);
+      g_variant_get(reply, "(&o)", &request_path);
+      request.track(request_path);
 
-      g_autoptr(GVariant) start_response = dbus_response_wait(&response);
+      g_autoptr(GVariant) start_response = request.wait();
 
       if (!start_response) {
-        BOOST_LOG(error) << "[portalgrab] " << session_type << " Start: no response received"sv;
+        BOOST_LOG(error) << "[portalgrab] " << session_type << " Start: no response received within "sv << REQUEST_TIMEOUT.count() << " ms"sv;
         return -1;
       }
 
@@ -650,12 +629,6 @@ namespace portal {
       return 0;
     }
 
-    static void on_response_received_cb([[maybe_unused]] GDBusConnection *connection, [[maybe_unused]] const gchar *sender_name, [[maybe_unused]] const gchar *object_path, [[maybe_unused]] const gchar *interface_name, [[maybe_unused]] const gchar *signal_name, GVariant *parameters, gpointer user_data) {
-      auto *response = static_cast<dbus_response_t *>(user_data);
-      response->response = g_variant_ref_sink(parameters);
-      g_main_loop_quit(response->loop);
-    }
-
     static gchar *get_sender_string(GDBusConnection *conn) {
       gchar *sender = g_strdup(g_dbus_connection_get_unique_name(conn) + 1);
       gchar *dot;
@@ -663,20 +636,6 @@ namespace portal {
         *dot = '_';
       }
       return sender;
-    }
-
-    static void create_request_path(GDBusConnection *conn, gchar **out_path, gchar **out_token) {
-      static uint32_t request_count = 0;
-
-      request_count++;
-
-      if (out_token) {
-        *out_token = g_strdup_printf("Sunshine%u", request_count);
-      }
-      if (out_path) {
-        g_autofree gchar *sender = get_sender_string(conn);
-        *out_path = g_strdup(std::format("{}{}{}{}", REQUEST_PREFIX, sender, "/Sunshine", request_count).c_str());
-      }
     }
 
     static void create_session_path(GDBusConnection *conn, gchar **out_path, gchar **out_token) {
@@ -692,16 +651,6 @@ namespace portal {
         g_autofree gchar *sender = get_sender_string(conn);
         *out_path = g_strdup(std::format("{}{}{}{}", SESSION_PREFIX, sender, "/Sunshine", session_count).c_str());
       }
-    }
-
-    static void dbus_response_init(struct dbus_response_t *response, GMainLoop *loop, GDBusConnection *conn, const char *request_path) {
-      response->loop = loop;
-      response->subscription_id = g_dbus_connection_signal_subscribe(conn, PORTAL_NAME, REQUEST_IFACE, "Response", request_path, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_response_received_cb, response, nullptr);
-    }
-
-    static GVariant *dbus_response_wait(struct dbus_response_t *response) {
-      g_main_loop_run(response->loop);
-      return response->response;
     }
   };
 
