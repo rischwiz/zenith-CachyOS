@@ -340,12 +340,15 @@ namespace portal {
     }
 
     std::vector<pipewire_streaminfo_t> pipewire_streams;  ///< Pipewire streams.
-    int pipewire_fd;  ///< Pipewire fd.
+    /// PipeWire remote fd, -1 until open_pipewire_remote() succeeds. It must not start at 0:
+    /// make_shared value-initialises it to 0, and the destructor closes any fd >= 0, which
+    /// closed stdin whenever a dbus_t was dropped before connecting (always, with capabilities).
+    int pipewire_fd = -1;
 
   private:
-    GDBusConnection *conn;
-    GDBusProxy *screencast_proxy;
-    GDBusProxy *remote_desktop_proxy;
+    GDBusConnection *conn = nullptr;
+    GDBusProxy *screencast_proxy = nullptr;
+    GDBusProxy *remote_desktop_proxy = nullptr;
     std::string session_handle;
 
     int create_portal_session(GMainContext *ctx, gchar **session_path_out, const gchar *session_token, bool use_screencast) {
