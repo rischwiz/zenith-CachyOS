@@ -1,4 +1,14 @@
 ---
+# Arch Linux package for Zenith CI (called from zenith-ci.yml).
+#
+# Built by scripts/linux_build.sh, which configures packaging/linux/Arch/PKGBUILD for the
+# checkout and runs makepkg: the same path a user takes on Arch, CachyOS, EndeavourOS or
+# Manjaro, so CI exercises the script and the PKGBUILD together rather than a CI-only copy.
+#
+# CUDA comes from Arch's cuda package, a build-time dependency only: the runtime is linked
+# statically and libcuda is loaded from nvidia-utils, so the package installs and runs on
+# AMD/Intel machines too. The finished package is then installed with pacman to check what
+# its install scriptlet does.
 name: CI-Archlinux
 permissions: {}
 
@@ -9,175 +19,134 @@ on:
         required: true
         type: string
       release_version:
-        required: true
+        description: Package version, e.g. a release tag. Empty derives one from the checkout.
+        required: false
         type: string
+        default: ''
 
 jobs:
   build_archlinux:
-    name: Archlinux
-    env:
-      _use_cuda: true
-      _run_unit_tests: true
-      _support_headless_testing: true
-      BRANCH: ${{ github.head_ref || github.ref_name }}
-      BUILD_VERSION: ${{ inputs.release_version }}
-      CLONE_URL: ${{ github.event.repository.clone_url }}
-      COMMIT: ${{ inputs.release_commit }}
+    name: Arch Linux (pkg, x86_64)
     permissions:
       contents: read
     runs-on: ubuntu-latest
     container:
       image: archlinux/archlinux:base-devel
-      options: --cpus 4 --memory 8g
     steps:
-
-      - name: Update keyring
+      - name: Update system
         shell: bash
         run: |
-          # Update keyring to avoid signature errors, and update system
-          pacman -Syy --disable-download-timeout --needed --noconfirm \
-            archlinux-keyring
-          pacman -Syu --disable-download-timeout --noconfirm
-          pacman -Scc --noconfirm
+          pacman -Syu --noconfirm --needed archlinux-keyring git sudo xorg-server-xvfb
 
       - name: Setup builder user
         shell: bash
         run: |
-          # arch prevents running makepkg as root
+          # makepkg refuses to run as root
           useradd -m builder
-          echo 'builder ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers
-
-      - name: Patch build flags
-        shell: bash
-        run: |
-          # shellcheck disable=SC2016
-          sed -i 's,#MAKEFLAGS="-j2",MAKEFLAGS="-j$(nproc)",g' /etc/makepkg.conf
-
-      - name: Install dependencies
-        shell: bash
-        run: |
-          pacman -Syu --disable-download-timeout --needed --noconfirm \
-            base-devel \
-            cmake \
-            cuda \
-            git \
-            namcap \
-            xorg-server-xvfb
-          pacman -Scc --noconfirm
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
 
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          ref: ${{ inputs.release_commit }}
+          fetch-depth: 0  # the package version counts the commits since the project began
+          submodules: recursive
 
       - name: Fix workspace permissions
         shell: bash
         run: |
-          # Give builder user ownership of the workspace
           chown -R builder:builder "${GITHUB_WORKSPACE}"
+          git config --system --add safe.directory '*'
 
-      - name: Configure PKGBUILD
+      # The cuda package is 2.6 GB; keep it between runs, keyed on its version, so only an
+      # upstream cuda update downloads it again.
+      - name: Resolve cuda version
+        id: cuda
         shell: bash
         run: |
-          # Calculate sub_version
-          sub_version=""
-          if [[ "${BRANCH}" != "master" ]]; then
-            sub_version=".r${COMMIT}"
-          fi
+          echo "version=$(pacman -Si cuda | awk -F': *' '/^Version/ {print $2; exit}')" >> "${GITHUB_OUTPUT}"
 
-          # Configure PKGBUILD file (as root)
-          mkdir -p build
-          cd build
-          cmake \
-            -DSUNSHINE_CONFIGURE_ONLY=ON \
-            -DSUNSHINE_CONFIGURE_PKGBUILD=ON \
-            -DSUNSHINE_SUB_VERSION="${sub_version}" \
-            ..
+      - name: Cache cuda package
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/pacman/pkg/cuda-*.pkg.tar.zst
+          key: archlinux-cuda-${{ steps.cuda.outputs.version }}
 
-          # Make sure builder can read from build directory
-          chmod -R a+rX "${GITHUB_WORKSPACE}/build"
-
-      - name: Prepare PKGBUILD Package
+      - name: Build
         shell: bash
-        run: |
-          # Create pkg directory and move files (as root)
-          mkdir -p pkg
-          mv build/PKGBUILD pkg/
-          mv build/zenith.install pkg/
-
-          # Change ownership to builder
-          chown -R builder:builder pkg
-
-          # Run makepkg as builder user
-          cd pkg
-          sudo -u builder makepkg --printsrcinfo | tee .SRCINFO
-
-          # create a PKGBUILD archive
-          cd ..
-          tar -czf zenith.pkg.tar.gz -C pkg .
-
-      - name: Build PKGBUILD
         env:
-          DISPLAY: :1
-        id: build
-        shell: bash
-        working-directory: pkg
+          BUILD_VERSION: ${{ inputs.release_version }}
+          DISPLAY: ':1'
         run: |
-          # Add problem matcher
           echo "::add-matcher::.github/matchers/gcc.json"
 
-          source /etc/profile  # ensure cuda is in the PATH
-
-          # Run Xvfb for headless testing
+          # The platform test suites need platf::init() to find a capture source; an X server
+          # gives them one, as in upstream's Linux CI.
           Xvfb "${DISPLAY}" -screen 0 1024x768x24 &
+          sleep 3
 
-          # Check PKGBUILD
-          sudo -u builder namcap -i PKGBUILD
-
-          # Export PKGBUILD options so they're available to makepkg
-          export _use_cuda="${_use_cuda}"
-          export _run_unit_tests="${_run_unit_tests}"
-          export _support_headless_testing="${_support_headless_testing}"
-
-          # Build the package as builder user (pass through environment variables)
           sudo -u builder env \
-            _use_cuda="${_use_cuda}" \
-            _run_unit_tests="${_run_unit_tests}" \
-            _support_headless_testing="${_support_headless_testing}" \
-            makepkg -si --noconfirm
-
-          # Remove debug package
-          rm -f zenith-debug*.pkg.tar.zst
-
-          # Remove problem matcher
+            BUILD_VERSION="${BUILD_VERSION}" \
+            DISPLAY="${DISPLAY}" \
+            _run_unit_tests=true \
+            _werror=true \
+            ./scripts/linux_build.sh \
+              --publisher-name="jacksonpate" \
+              --publisher-website="https://github.com/jacksonpate/zenith" \
+              --publisher-issue-url="https://github.com/jacksonpate/zenith/issues"
           echo "::remove-matcher owner=gcc::"
 
-      - name: Upload coverage artifact
-        if: >-
-          always() &&
-          (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: coverage-Archlinux
-          path: |
-            pkg/src/build/coverage.xml
-            pkg/src/build/tests/test_results.xml
-          if-no-files-found: error
-
-      - name: Copy Artifacts
+      - name: Locate package
+        id: package
         shell: bash
         run: |
-          # create artifacts directory
-          mkdir -p artifacts
+          pkg="$(find build/cpack_artifacts -maxdepth 1 -name 'zenith-*.pkg.tar.zst' ! -name 'zenith-debug-*')"
+          test -n "${pkg}" || { echo "no package in build/cpack_artifacts"; exit 1; }
+          echo "path=${pkg}" >> "${GITHUB_OUTPUT}"
+          echo "name=$(basename "${pkg}")" >> "${GITHUB_OUTPUT}"
 
-          # Copy built packages to artifacts
-          cp pkg/zenith*.pkg.tar.zst artifacts/
-          cp zenith.pkg.tar.gz artifacts/
+      # See zenith-ci.yml: a package without CUDA cannot do zero-copy capture with NVENC, and
+      # nothing else shows it. The marker is only compiled in when SUNSHINE_BUILD_CUDA is not.
+      - name: Verify CUDA is compiled in
+        shell: bash
+        run: |
+          if bsdtar -xOf "${{ steps.package.outputs.path }}" usr/bin/zenith \
+              | grep -qaF "Attempting to use NVENC without CUDA support"; then
+            echo "FAIL: the Arch package was built WITHOUT CUDA."
+            exit 1
+          fi
+          echo "ok: CUDA is compiled into ${{ steps.package.outputs.name }}"
 
-          # List artifacts
-          ls -la artifacts/
+      - name: Install, inspect and remove the package
+        shell: bash
+        run: |
+          # systemd's pacman hooks fail here (no systemd in the container); pacman still installs.
+          pacman -U --noconfirm "${{ steps.package.outputs.path }}"
+          zenith --version
 
-      - name: Upload Artifacts
+          # The scriptlet's one job: capabilities for KMS capture.
+          getcap /usr/bin/zenith | tee /dev/stderr | grep -q 'cap_sys_admin,cap_sys_nice=p'
+
+          # Arch convention: installing enables nothing.
+          if find /etc/systemd -name 'app-io.github.jacksonpate.Zenith.service' | grep -q .; then
+            echo "FAIL: the package enabled its user unit"
+            exit 1
+          fi
+
+          pacman -R --noconfirm zenith
+          test ! -e /usr/bin/zenith
+
+      - name: Upload test results
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
-          name: build-Archlinux
-          path: artifacts/
+          name: test-results-archlinux-x86_64
+          path: build/archlinux/src/build/tests/test_results.xml
+          if-no-files-found: ignore
+
+      - name: Upload package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
