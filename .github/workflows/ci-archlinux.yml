@@ -36,7 +36,10 @@ jobs:
       - name: Update system
         shell: bash
         run: |
-          pacman -Syu --noconfirm --needed archlinux-keyring git sudo xorg-server-xvfb
+          # The keyring first, on its own: packages signed by newer packager keys would otherwise
+          # be checked against the image's older keyring and fail.
+          pacman -Sy --noconfirm --needed archlinux-keyring
+          pacman -Syu --noconfirm --needed git sudo xorg-server-xvfb
 
       - name: Setup builder user
         shell: bash
@@ -67,7 +70,7 @@ jobs:
           echo "version=$(pacman -Si cuda | awk -F': *' '/^Version/ {print $2; exit}')" >> "${GITHUB_OUTPUT}"
 
       - name: Cache cuda package
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: /var/cache/pacman/pkg/cuda-*.pkg.tar.zst
           key: archlinux-cuda-${{ steps.cuda.outputs.version }}
