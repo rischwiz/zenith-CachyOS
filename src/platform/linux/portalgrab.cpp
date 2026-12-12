@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <fstream>
+#include <utility>
 
 // local includes
 #include "pipewire.cpp"
@@ -695,7 +696,9 @@ namespace portal {
       pipewire.set_negotiate_maxframerate(negotiate_maxframerate.load());
 
       // Return values for pipewire init
-      out_pipewire_fd = dbus.pipewire_fd;
+      // Hand the fd over rather than copy it: pipewire_t::init() gives it to PipeWire, which closes
+      // it, so dbus_t must no longer close it too.
+      out_pipewire_fd = std::exchange(dbus.pipewire_fd, -1);
       out_pipewire_node = stream.pipewire_node;
       out_pipewire_object_serial = stream.pipewire_object_serial;
       // Set/update basic stream parameters on display_t
