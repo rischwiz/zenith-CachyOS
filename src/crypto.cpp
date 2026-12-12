@@ -408,6 +408,17 @@ namespace crypto {
   }
 
   /**
+   * @brief Return the length of an ASN.1 string in bytes.
+   */
+  std::size_t asn1_string_length(const ASN1_STRING *s) {
+#if OPENSSL_VERSION_NUMBER >= 0x40100000L
+    return ASN1_STRING_get_length(s);
+#else
+    return static_cast<std::size_t>(ASN1_STRING_length(s));
+#endif
+  }
+
+  /**
    * @brief Return the certificate signature bytes.
    */
   std::string_view signature(const x509_t &x) {
@@ -418,7 +429,7 @@ namespace crypto {
 
     return {
       reinterpret_cast<const char *>(ASN1_STRING_get0_data(asn1)),
-      static_cast<std::size_t>(ASN1_STRING_length(asn1))
+      asn1_string_length(asn1)
     };
   }
 

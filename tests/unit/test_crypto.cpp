@@ -38,7 +38,7 @@ TEST(CryptoTest, GeneratedCredentialsExposeSubjectAndVerifySignatures) {
 
   const std::string_view parsed_common_name {
     reinterpret_cast<const char *>(ASN1_STRING_get0_data(common_name_data)),
-    static_cast<std::size_t>(ASN1_STRING_length(common_name_data))
+    crypto::asn1_string_length(common_name_data)
   };
   ASSERT_EQ(parsed_common_name, common_name);
 
@@ -47,4 +47,22 @@ TEST(CryptoTest, GeneratedCredentialsExposeSubjectAndVerifySignatures) {
   const auto signature = crypto::sign256(pkey, payload);
   ASSERT_FALSE(signature.empty());
   ASSERT_TRUE(crypto::verify256(cert, payload, {reinterpret_cast<const char *>(signature.data()), signature.size()}));
+}
+
+TEST(CryptoTest, Asn1StringLengthCountsBytesIncludingEmbeddedNul) {
+  ASN1_STRING *empty = ASN1_STRING_new();
+  ASSERT_NE(empty, nullptr);
+  EXPECT_EQ(crypto::asn1_string_length(empty), 0u);
+  ASN1_STRING_free(empty);
+
+  constexpr unsigned char data[] = {'a', 'b', '\0', 'c', 'd'};
+  ASN1_STRING *bytes = ASN1_STRING_new();
+  ASSERT_NE(bytes, nullptr);
+#if OPENSSL_VERSION_NUMBER >= 0x40100000L
+  ASSERT_EQ(ASN1_STRING_set1_data(bytes, data, sizeof(data)), 1);
+#else
+  ASSERT_EQ(ASN1_STRING_set(bytes, data, sizeof(data)), 1);
+#endif
+  EXPECT_EQ(crypto::asn1_string_length(bytes), sizeof(data));
+  ASN1_STRING_free(bytes);
 }

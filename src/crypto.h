@@ -150,6 +150,17 @@ namespace crypto {
   creds_t gen_creds(const std::string_view &cn, std::uint32_t key_bits);
 
   /**
+   * @brief Return the length of an ASN.1 string in bytes.
+   *
+   * OpenSSL 4.1 deprecates ASN1_STRING_length() in favour of ASN1_STRING_get_length();
+   * this picks whichever the OpenSSL being built against provides.
+   *
+   * @param s ASN.1 string.
+   * @return Number of data bytes in the string.
+   */
+  std::size_t asn1_string_length(const ASN1_STRING *s);
+
+  /**
    * @brief Return the certificate signature bytes.
    *
    * @param x Certificate object or PEM text, depending on the overload.
