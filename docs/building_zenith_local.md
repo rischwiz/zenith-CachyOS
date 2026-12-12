@@ -34,7 +34,8 @@ systemctl --user enable --now app-io.github.jacksonpate.Zenith.service
 - **CUDA** comes from Arch's `cuda` package, installed on x86_64 unless `--skip-cuda` is given.
   It is a build dependency only. On aarch64 (Arch Linux ARM) CUDA is skipped.
 - **Compiler and flags** are the system gcc and `/etc/makepkg.conf`'s `CFLAGS`, `MAKEFLAGS` and
-  LTO setting, like any Arch package. `--num-processors=N` overrides the parallelism.
+  LTO setting, like any Arch package. When `makepkg.conf` sets no `MAKEFLAGS` (stock Arch), the
+  script uses every core; `--num-processors=N` overrides the parallelism either way.
 - **Warnings** are not errors in the package (`_werror=true` makes them so, as CI does), so a
   newer gcc or library on a rolling release does not break a user's build.
 - **Unit tests** run in makepkg's `check()` with `_run_unit_tests=true` in the environment.
