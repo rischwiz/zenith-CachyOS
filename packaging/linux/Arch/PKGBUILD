@@ -1,4 +1,4 @@
-# Edit on github: https://github.com/LizardByte/Sunshine/blob/master/packaging/linux/Arch/PKGBUILD
+# Edit on github: https://github.com/jacksonpate/zenith/blob/master/packaging/linux/Arch/PKGBUILD
 # Reference: https://wiki.archlinux.org/title/PKGBUILD
 
 ## options
@@ -8,14 +8,14 @@
 
 : "${_commit:=@GITHUB_COMMIT@}"
 
-pkgname='sunshine'
+pkgname='zenith'
 pkgver=@PROJECT_VERSION@@SUNSHINE_SUB_VERSION@
 pkgrel=1
 pkgdesc="@PROJECT_DESCRIPTION@"
 arch=('x86_64' 'aarch64')
 url=@PROJECT_HOMEPAGE_URL@
 license=('GPL-3.0-only')
-install=sunshine.install
+install=zenith.install
 
 # this variable remains for future cases where we need an older version of gcc for cuda compatibility
 _gcc_version=15
@@ -31,10 +31,12 @@ fi
 depends=(
   'avahi'
   'curl'
+  'glib2'
+  'hicolor-icon-theme'  # the app icon installs into the hicolor theme
+  'icu'  # linked by the bundled Boost.Locale (versioned soname)
   'libcap'
   'libdrm'
   'libevdev'
-  'libmfx'
   'libnotify'
   'libpipewire'
   'libpulse'
@@ -44,14 +46,18 @@ depends=(
   'libxfixes'
   'libxrandr'
   'libxtst'
+  'mesa'  # libgbm
   'miniupnpc'
   'numactl'
   'openssl'
   'opus'
+  'python'  # zenith-display, the virtual display autopilot run by the default apps
   'qt6-base'
   'qt6-svg'
+  'sudo'  # zenith-display setup installs a helper behind a scoped sudoers rule
   'udev'
   'vulkan-icd-loader'
+  'wayland'
   'which'
 )
 
@@ -68,6 +74,7 @@ makedepends=(
   'python-jinja'  # required by the glad OpenGL/EGL loader generator
   'python-setuptools'  # required for glad OpenGL/EGL loader generated, v2.0.0
   'shaderc'
+  'uv'  # glad needs pkg_resources, which Arch's setuptools (>= 81) no longer ships; glad.cmake builds a venv with uv
 )
 
 checkdepends=(
@@ -75,11 +82,18 @@ checkdepends=(
 )
 
 optdepends=(
-  'libva-mesa-driver: AMD GPU encoding support'
+  'intel-media-driver: Intel GPU encoding support (VA-API)'
+  'kscreen: arrange the virtual display on KDE Plasma (kscreen-doctor)'
+  'nvidia-utils: NVIDIA GPU encoding support (NVENC)'
+  'python-gobject: arrange the virtual display on GNOME'
+  'wl-clipboard: clipboard sync on Wayland'
+  'xclip: clipboard sync on X11'
 )
 
 provides=()
-conflicts=()
+# Zenith and Sunshine are the same app under different names and the same ports; installing
+# one should take over from the other rather than run a second host. Mirrors the deb/rpm.
+conflicts=('sunshine')
 
 source=("$pkgname::git+@GITHUB_CLONE_URL@#commit=${_commit}")
 sha256sums=('SKIP')
@@ -139,11 +153,10 @@ build() {
       -D BUILD_DOCS=OFF
       -D BUILD_WERROR=ON
       -D CMAKE_INSTALL_PREFIX=/usr
-      -D SUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine
-      -D SUNSHINE_ASSETS_DIR="share/sunshine"
-      -D SUNSHINE_PUBLISHER_NAME='LizardByte'
-      -D SUNSHINE_PUBLISHER_WEBSITE='https://app.lizardbyte.dev'
-      -D SUNSHINE_PUBLISHER_ISSUE_URL='https://app.lizardbyte.dev/support'
+      -D SUNSHINE_EXECUTABLE_PATH=/usr/bin/zenith
+      -D SUNSHINE_ASSETS_DIR="share/zenith"
+      -D SUNSHINE_PUBLISHER_NAME='Third Party Publisher'
+      -D SUNSHINE_PUBLISHER_ISSUE_URL='https://github.com/jacksonpate/zenith/issues'
     )
 
     if [[ "${_use_cuda::1}" != "t" ]]; then
@@ -170,10 +183,11 @@ build() {
 
     cmake "${_cmake_options[@]}"
 
-    appstreamcli validate "build/dev.lizardbyte.app.Sunshine.metainfo.xml"
-    appstream-util validate "build/dev.lizardbyte.app.Sunshine.metainfo.xml"
-    desktop-file-validate "build/dev.lizardbyte.app.Sunshine.desktop"
-    desktop-file-validate "build/dev.lizardbyte.app.Sunshine.terminal.desktop"
+    appstreamcli validate "build/@PROJECT_FQDN@.metainfo.xml"
+    # validate-relax: the screenshot is padded by design, which strict appstream-util rejects as style
+    appstream-util validate-relax "build/@PROJECT_FQDN@.metainfo.xml"
+    desktop-file-validate "build/@PROJECT_FQDN@.desktop"
+    desktop-file-validate "build/@PROJECT_FQDN@.terminal.desktop"
 
     cmake --build build
 }
@@ -232,7 +246,7 @@ check() {
     fi
 
     cd "${srcdir}/build"
-    ./sunshine --version
+    ./zenith --version
 }
 
 package() {
