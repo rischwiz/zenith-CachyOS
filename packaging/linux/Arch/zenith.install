@@ -1,55 +1,34 @@
-# pacman install scriptlet for Zenith. Mirrors the deb/rpm postinst (src_assets/linux/misc/postinst).
+# pacman install scriptlet for Zenith.
+#
+# Kept to what no pacman hook covers. systemd's hooks already reload and re-trigger udev for the
+# packaged rules (uinput, uhid, evdi), load the modules-load.d entries (uhid, evdi) and reload
+# the user managers for the new unit. Following Arch convention, nothing is enabled or started:
+# the post-install message says how.
+#
 # pacman runs these from the root of the target filesystem, so paths are relative to /.
 
 _unit='app-@PROJECT_FQDN@.service'
 
-# KMS capture needs CAP_SYS_ADMIN. Without it Zenith silently falls back to the desktop portal and
-# loses present-paced capture. Set again on every upgrade: the new binary arrives without it.
-do_setcap() {
-  if setcap cap_sys_admin,cap_sys_nice+p "$(readlink -f usr/bin/zenith)"; then
-    echo "==> Set CAP_SYS_ADMIN, CAP_SYS_NICE on /usr/bin/zenith (KMS capture)."
-  else
-    echo "==> WARNING: setcap failed; KMS capture unavailable. Run by hand:"
+# KMS capture needs CAP_SYS_ADMIN. Without it Zenith falls back to the desktop portal and loses
+# present-paced capture. Set again on every upgrade: the new binary arrives without it.
+_setcap() {
+  if ! setcap cap_sys_admin,cap_sys_nice+p "$(readlink -f usr/bin/zenith)"; then
+    echo "==> WARNING: setcap failed, so KMS capture is unavailable. To fix, run:"
     echo "      sudo setcap cap_sys_admin,cap_sys_nice+p /usr/bin/zenith"
   fi
 }
 
-# Virtual keyboard, mouse and gamepads (uinput) and DualSense emulation (uhid).
-do_udev_reload() {
-  udevadm control --reload-rules
-  udevadm trigger --property-match=DEVNAME=/dev/uinput
-  udevadm trigger --property-match=DEVNAME=/dev/uhid
-  modprobe uinput 2>/dev/null || true
-  modprobe uhid 2>/dev/null || true
-}
-
-# The EVDI virtual-display fallback, used when no spare connector can be borrowed.
-do_evdi() {
-  if modprobe evdi 2>/dev/null && [ -e sys/devices/evdi/add ]; then
-    chmod 0666 sys/devices/evdi/add || true
-  fi
-}
-
 post_install() {
-  do_setcap
-  do_udev_reload
-  do_evdi
-  # Start in every user's graphical session, as the deb/rpm do, so a fresh install streams
-  # without anyone hunting for a service to enable.
-  systemctl --global enable "${_unit}" 2>/dev/null \
-    || echo "==> WARNING: could not enable ${_unit}; run: systemctl --user enable --now ${_unit}"
-  echo "==> Log out and back in (or run: systemctl --user start ${_unit}),"
-  echo "    then open https://localhost:47990 to set a username and password."
-  echo "==> Virtual displays: run 'sudo zenith-display setup' once. Machines with no spare"
-  echo "    video port also need the evdi module (AUR: evdi-dkms, plus your kernel's headers)."
+  _setcap
+  cat <<EOF
+==> Start Zenith now and at every login with:
+      systemctl --user enable --now ${_unit}
+==> Then open https://localhost:47990 to create the web UI login, and pair Moonlight.
+==> Virtual displays: run 'sudo zenith-display setup' once. Machines with no spare video
+    port also need the evdi module (AUR: evdi-dkms, plus your kernel's headers package).
+EOF
 }
 
 post_upgrade() {
-  do_setcap
-  do_udev_reload
-  do_evdi
-}
-
-pre_remove() {
-  systemctl --global disable "${_unit}" 2>/dev/null || true
+  _setcap
 }
