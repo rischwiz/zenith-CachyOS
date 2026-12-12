@@ -7,7 +7,11 @@
 # downloaded once and cached; linux_build.sh reuses build/cuda when nvcc is already there.
 #
 # aarch64 keeps --skip-cuda: those rpms target Asahi Linux on Apple Silicon, where there is
-# no NVIDIA GPU to encode on. CUDA is statically linked and libcuda is dlopened, so an
+# no NVIDIA GPU to encode on.
+#
+# Arch Linux (and CachyOS, EndeavourOS, Manjaro, ...) gets a pacman package from
+# ci-archlinux.yml: the same linux_build.sh, which there runs makepkg on the PKGBUILD and uses
+# Arch's cuda package rather than the runfile. CUDA is statically linked and libcuda is dlopened, so an
 # x86_64 CUDA build still installs and runs on AMD-only machines — verified: the package
 # gains no libcuda dependency.
 #
@@ -42,6 +46,16 @@ jobs:
       publish_release: 'false'
       release_commit: ${{ github.sha }}
       release_version: '0.0.0'
+
+  build-archlinux:
+    name: Arch Linux
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-archlinux.yml
+    with:
+      release_commit: ${{ github.sha }}
+      # a release tag names the version; other builds derive one from the checkout
+      release_version: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
   build:
     name: ${{ matrix.name }}
@@ -164,7 +178,7 @@ jobs:
 
   release:
     name: Release
-    needs: [build, build-windows]
+    needs: [build, build-windows, build-archlinux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -184,9 +198,10 @@ jobs:
           find artifacts -type f \( \
             -name "zenith-*.deb" -o \
             -name "zenith-*.rpm" -o \
+            -name "zenith-*.pkg.tar.zst" -o \
             -name "*installer.exe" -o \
             -name "*portable.zip" \
-          \) -exec cp {} release/ \;
+          \) ! -name "zenith-debug-*" -exec cp {} release/ \;
           echo "Release assets:"; ls -lh release/
 
       - name: Create GitHub release
