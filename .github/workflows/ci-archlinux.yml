@@ -101,7 +101,7 @@ jobs:
           # Create pkg directory and move files (as root)
           mkdir -p pkg
           mv build/PKGBUILD pkg/
-          mv build/sunshine.install pkg/
+          mv build/zenith.install pkg/
 
           # Change ownership to builder
           chown -R builder:builder pkg
@@ -112,7 +112,7 @@ jobs:
 
           # create a PKGBUILD archive
           cd ..
-          tar -czf sunshine.pkg.tar.gz -C pkg .
+          tar -czf zenith.pkg.tar.gz -C pkg .
 
       - name: Build PKGBUILD
         env:
@@ -145,7 +145,7 @@ jobs:
             makepkg -si --noconfirm
 
           # Remove debug package
-          rm -f sunshine-debug*.pkg.tar.zst
+          rm -f zenith-debug*.pkg.tar.zst
 
           # Remove problem matcher
           echo "::remove-matcher owner=gcc::"
@@ -169,8 +169,8 @@ jobs:
           mkdir -p artifacts
 
           # Copy built packages to artifacts
-          cp pkg/sunshine*.pkg.tar.zst artifacts/
-          cp sunshine.pkg.tar.gz artifacts/
+          cp pkg/zenith*.pkg.tar.zst artifacts/
+          cp zenith.pkg.tar.gz artifacts/
 
           # List artifacts
           ls -la artifacts/
