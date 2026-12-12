@@ -850,9 +850,13 @@ function run_step_package_arch() {
     "_werror=${_werror:-false}"
     "PKGDEST=${artifacts_dir}"
   )
-  # makepkg.conf sets the build parallelism; override it only when asked to.
+  # makepkg.conf owns the build parallelism, but stock Arch leaves MAKEFLAGS commented out, which
+  # builds with a single job. Offer -j<nproc> from the environment: a MAKEFLAGS set in
+  # makepkg.conf (CachyOS sets one) is applied after it and wins. --num-processors overrides both.
   if [[ "$num_processors_set" == 1 ]]; then
     makepkg_env+=("CMAKE_BUILD_PARALLEL_LEVEL=${num_processors}")
+  elif [[ -z "${MAKEFLAGS:-}" ]]; then
+    makepkg_env+=("MAKEFLAGS=-j${num_processors}")
   fi
 
   pushd "${pkg_dir}" > /dev/null
