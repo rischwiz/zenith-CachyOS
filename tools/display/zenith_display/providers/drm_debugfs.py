@@ -64,6 +64,42 @@ def _helper() -> Optional[str]:
                 return candidate
     return None
 
+
+# Where `setup` installs the helper. The sudoers rule names this exact path.
+_INSTALL_TARGET = "/usr/local/bin/zenith-drm-vdd"
+
+
+def _bundled_helper() -> Optional[str]:
+    """The helper shipped alongside this copy of zenith-display.
+
+    ``<root>/helpers/zenith-drm-vdd``, where ``<root>`` holds the
+    ``zenith_display`` package: ``tools/display`` in a source tree,
+    ``/usr/lib/zenith`` (or lib64) once packaged.
+    """
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    source = os.path.join(root, "helpers", "zenith-drm-vdd")
+    return source if os.path.isfile(source) else None
+
+
+def helper_outdated() -> bool:
+    """Is the helper `setup` installed older than the one this release ships?
+
+    `setup` copies the helper out of the package once, so upgrading Zenith never
+    touches the copy that actually runs. A fix to the helper (the hotplug uevent
+    nvidia-drm needs, say) then stays absent until somebody re-runs setup, and
+    nothing would ever tell them to. Only the copy setup owns is compared: a
+    helper some other package put on the PATH is that package's to update.
+    """
+    installed = _helper()
+    bundled = _bundled_helper()
+    if installed != _INSTALL_TARGET or bundled is None:
+        return False
+    try:
+        with open(installed, "rb") as a, open(bundled, "rb") as b:
+            return a.read() != b.read()
+    except OSError:
+        return False  # unreadable is not evidence of anything
+
 # Never borrow internal panels or fake outputs (same policy as
 # scripts/zenith-vdd-setup suggest()): forcing an EDID onto these either
 # fights the laptop panel or targets a virtual GPU with no real scanout.
@@ -161,15 +197,15 @@ class DrmDebugfsProvider(VddProvider):
         """
         if not (env.is_root or env.has_passwordless_sudo):
             return False
-        if _helper():
+        if _helper() and not helper_outdated():
             return True
 
-        source = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__)))), "helpers", "zenith-drm-vdd")
-        if not os.path.isfile(source):
+        # Absent, or an older copy left by a previous release's setup: (re)install.
+        source = _bundled_helper()
+        if source is None:
             return False
 
-        target = "/usr/local/bin/zenith-drm-vdd"
+        target = _INSTALL_TARGET
         wrap = [] if env.is_root else ["sudo", "-n"]
         if not runner.run([*wrap, "install", "-m", "0755", source, target], timeout=20).ok:
             return False
