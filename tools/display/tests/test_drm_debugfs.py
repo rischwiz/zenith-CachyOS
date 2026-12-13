@@ -6,6 +6,10 @@ is what turns an evdi VDD into a black screen on a discrete GPU — and it needs
 no kernel module, so no packaging, no DKMS, and no Secure Boot enrollment.
 """
 
+import os
+import subprocess
+from types import SimpleNamespace
+
 import pytest
 from conftest import FakeRunner
 
@@ -190,3 +194,169 @@ def _root_env():
                               status="disconnected", enabled=False, monitor=None,
                               is_vdd=False, driver="nvidia")],
         is_root=True, has_passwordless_sudo=True)
+
+
+# ------------------------------------------------------------- the helper itself
+
+_HELPER_SOURCE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              "helpers", "zenith-drm-vdd")
+
+
+@pytest.fixture
+def fake_sys(tmp_path):
+    """The helper, rewritten to work on a fake /sys holding card1-DP-1.
+
+    The real script hardcodes /sys on purpose: it runs as root under a NOPASSWD
+    rule, so nothing the caller controls may move the paths it writes. The test
+    rewrites a copy instead of giving the script an override.
+    """
+    root = tmp_path / "root"
+    connector = root / "sys/class/drm/card1-DP-1"
+    connector.mkdir(parents=True)
+    (connector / "status").write_text("detect")
+    (root / "sys/class/drm/card1").mkdir()
+    (root / "sys/class/drm/card1/uevent").write_text("")
+    debug = root / "sys/kernel/debug/dri/1/DP-1"
+    debug.mkdir(parents=True)
+    (debug / "edid_override").write_text("")
+
+    script = tmp_path / "zenith-drm-vdd"
+    with open(_HELPER_SOURCE, encoding="utf-8") as fh:
+        script.write_text(fh.read().replace("/sys/", f"{root}/sys/"))
+    edid = tmp_path / "vdd.edid"
+    edid.write_bytes(b"\x00\xff\xff\xff\xff\xff\xff\x00fake-edid")
+
+    def run(*args):
+        return subprocess.run(["bash", str(script), *args], capture_output=True, text=True)
+
+    return SimpleNamespace(run=run, connector=connector, debug=debug, edid=edid,
+                           uevent=root / "sys/class/drm/card1/uevent")
+
+
+def test_on_announces_the_display_when_the_driver_has_no_trigger_hotplug(fake_sys):
+    """nvidia-drm: the connector went `connected` with the client's mode, and KWin
+    never heard. The DRM core only sends the hotplug uevent from its poll loop,
+    which DP/HDMI drivers do not run, and only amdgpu has trigger_hotplug — so the
+    stream mirrored the desktop. A "change" uevent on the card is what KWin rescans on."""
+    result = fake_sys.run("on", "DP-1", str(fake_sys.edid))
+    assert result.returncode == 0, result.stderr
+    assert (fake_sys.connector / "status").read_text() == "on"
+    assert (fake_sys.debug / "edid_override").read_bytes() == fake_sys.edid.read_bytes()
+    assert fake_sys.uevent.read_text() == "change"
+
+
+def test_off_announces_the_removal_too(fake_sys):
+    """Without it the compositor keeps a display whose connector is gone."""
+    result = fake_sys.run("off", "DP-1")
+    assert result.returncode == 0, result.stderr
+    assert (fake_sys.connector / "status").read_text() == "detect"
+    assert (fake_sys.debug / "edid_override").read_text() == "reset"
+    assert fake_sys.uevent.read_text() == "change"
+
+
+def test_trigger_hotplug_is_used_where_the_driver_has_one(fake_sys):
+    """amdgpu re-probes and sends the uevent itself; a second event is noise."""
+    (fake_sys.debug / "trigger_hotplug").write_text("")
+    result = fake_sys.run("on", "DP-1", str(fake_sys.edid))
+    assert result.returncode == 0, result.stderr
+    assert (fake_sys.debug / "trigger_hotplug").read_text() == "1"
+    assert fake_sys.uevent.read_text() == ""
+
+
+def test_the_helper_refuses_a_path_for_a_connector_name(fake_sys):
+    result = fake_sys.run("on", "../card1", str(fake_sys.edid))
+    assert result.returncode == 2
+    assert fake_sys.uevent.read_text() == ""
+
+
+# ------------------------------------------------- an installed helper goes stale
+
+
+@pytest.fixture
+def installed(tmp_path, monkeypatch):
+    """A helper installed by `setup`, and the one this release bundles."""
+    from zenith_display.providers import drm_debugfs
+
+    target = tmp_path / "usr-local-bin-zenith-drm-vdd"
+    bundled = tmp_path / "bundled-zenith-drm-vdd"
+    bundled.write_text("#!/bin/bash\n# new\n")
+    target.write_text("#!/bin/bash\n# new\n")
+    monkeypatch.setattr(drm_debugfs, "_INSTALL_TARGET", str(target))
+    monkeypatch.setattr(drm_debugfs, "_helper", lambda: str(target))
+    monkeypatch.setattr(drm_debugfs, "_bundled_helper", lambda: str(bundled))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return SimpleNamespace(target=target, bundled=bundled, module=drm_debugfs)
+
+
+def test_the_bundled_helper_is_found_next_to_the_package():
+    from zenith_display.providers import drm_debugfs
+
+    assert drm_debugfs._bundled_helper() == _HELPER_SOURCE
+
+
+def test_an_identical_helper_is_current(installed):
+    assert not installed.module.helper_outdated()
+
+
+def test_a_helper_from_an_older_release_is_outdated(installed):
+    """Upgrading the package never touches the copy in /usr/local/bin, so the
+    hotplug fix would stay absent on every machine that ran setup before it."""
+    installed.target.write_text("#!/bin/bash\n# old\n")
+    assert installed.module.helper_outdated()
+
+
+def test_a_helper_setup_did_not_install_is_not_ours_to_judge(installed, monkeypatch):
+    installed.target.write_text("#!/bin/bash\n# old\n")
+    monkeypatch.setattr(installed.module, "_helper", lambda: "/usr/bin/zenith-drm-vdd")
+    assert not installed.module.helper_outdated()
+
+
+def test_nothing_to_compare_against_is_not_outdated(installed, monkeypatch):
+    installed.target.write_text("#!/bin/bash\n# old\n")
+    monkeypatch.setattr(installed.module, "_bundled_helper", lambda: None)
+    assert not installed.module.helper_outdated()
+
+
+def test_an_unreadable_helper_is_not_outdated(installed):
+    installed.target.unlink()
+    assert not installed.module.helper_outdated()
+
+
+def test_setup_leaves_a_current_helper_alone(installed):
+    runner = FakeRunner()
+    env = _env(connectors=[_spare()], has_passwordless_sudo=True)
+    assert installed.module.DrmDebugfsProvider().ensure(env, runner)
+    assert runner.trace == []
+
+
+def test_setup_replaces_an_outdated_helper(installed):
+    installed.target.write_text("#!/bin/bash\n# old\n")
+    runner = FakeRunner()
+    env = _env(connectors=[_spare()], has_passwordless_sudo=True)
+    assert installed.module.DrmDebugfsProvider().ensure(env, runner)
+    assert ["sudo", "-n", "install", "-m", "0755", str(installed.bundled),
+            str(installed.target)] in runner.trace
+
+
+def test_setup_without_a_bundled_helper_installs_nothing(installed, monkeypatch):
+    monkeypatch.setattr(installed.module, "_helper", lambda: None)
+    monkeypatch.setattr(installed.module, "_bundled_helper", lambda: None)
+    runner = FakeRunner()
+    env = _env(connectors=[_spare()], has_passwordless_sudo=True)
+    assert not installed.module.DrmDebugfsProvider().ensure(env, runner)
+    assert runner.trace == []
+
+
+def test_doctor_offers_to_replace_an_outdated_helper(installed):
+    from zenith_display import remedy
+
+    installed.target.write_text("#!/bin/bash\n# old\n")
+    fix = remedy.check_helper(_env(connectors=[_spare()]))
+    assert fix is not None and fix.key == "helper-outdated"
+    assert fix.commands == [["zenith-display", "setup"]]
+
+
+def test_doctor_is_quiet_about_a_current_helper(installed):
+    from zenith_display import remedy
+
+    assert remedy.check_helper(_env(connectors=[_spare()])) is None
