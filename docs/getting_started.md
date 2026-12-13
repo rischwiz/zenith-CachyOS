@@ -130,11 +130,15 @@ CUDA is used for NVFBC capture.
 #### ArchLinux
 Covers Arch Linux and Arch-based distros such as CachyOS, EndeavourOS and Manjaro.
 
+The package is called `zenith-gamestream`, as in the AUR: Arch's own repositories already have a
+`zenith`, an unrelated terminal system monitor. The program is still `zenith`. Installing
+`zenith-gamestream` removes that system monitor (both install `/usr/bin/zenith`) and Sunshine.
+
 ##### Install Prebuilt Packages
-Download `zenith-{version}-1-x86_64.pkg.tar.zst` from the
+Download `zenith-gamestream-{version}-1-x86_64.pkg.tar.zst` from the
 [latest release](https://github.com/jacksonpate/zenith/releases/latest) and run the following commands.
 ```bash
-sudo pacman -U ./zenith-{version}-1-x86_64.pkg.tar.zst
+sudo pacman -U ./zenith-gamestream-{version}-1-x86_64.pkg.tar.zst
 systemctl --user enable --now app-io.github.jacksonpate.Zenith.service
 ```
 
@@ -146,7 +150,7 @@ NVIDIA GPUs. For AMD or Intel encoding install `libva` drivers (`mesa` for AMD,
 From a clone of the repository, run the following as a normal user (not root).
 ```bash
 ./scripts/linux_build.sh
-sudo pacman -U build/cpack_artifacts/zenith-*.pkg.tar.zst
+sudo pacman -U build/cpack_artifacts/zenith-gamestream-[0-9]*.pkg.tar.*
 systemctl --user enable --now app-io.github.jacksonpate.Zenith.service
 ```
 
@@ -158,7 +162,7 @@ On x86_64 it also installs Arch's `cuda` package, which is needed only to build 
 ##### Uninstall
 ```bash
 systemctl --user disable --now app-io.github.jacksonpate.Zenith.service
-sudo pacman -R zenith
+sudo pacman -R zenith-gamestream
 ```
 
 #### Debian/Ubuntu

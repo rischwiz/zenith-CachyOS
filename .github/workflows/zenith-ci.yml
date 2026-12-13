@@ -198,7 +198,7 @@ jobs:
           find artifacts -type f \( \
             -name "zenith-*.deb" -o \
             -name "zenith-*.rpm" -o \
-            -name "zenith-*.pkg.tar.zst" -o \
+            -name "zenith-gamestream-[0-9]*.pkg.tar.zst" -o \
             -name "*installer.exe" -o \
             -name "*portable.zip" \
           \) ! -name "zenith-debug-*" -exec cp {} release/ \;

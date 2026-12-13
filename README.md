@@ -63,7 +63,7 @@ platform:
 | **Ubuntu / Debian / Mint** | `zenith-*-amd64.deb` | `sudo apt install ./zenith-*.deb` |
 | **Fedora / Nobara / Bazzite** | `zenith-fedora-*-x86_64.rpm` | `sudo dnf install ./zenith-*.rpm` |
 | **Asahi Linux (Apple Silicon)** | `zenith-fedora-*-aarch64.rpm` | Fedora Asahi Remix. |
-| **Arch / CachyOS / EndeavourOS / Manjaro** | `zenith-*-x86_64.pkg.tar.zst` | `sudo pacman -U ./zenith-*.pkg.tar.zst`, or build it: `./scripts/linux_build.sh` |
+| **Arch / CachyOS / EndeavourOS / Manjaro** | `zenith-gamestream-*-x86_64.pkg.tar.zst` | `sudo pacman -U ./zenith-gamestream-*.pkg.tar.zst`, or build it: `./scripts/linux_build.sh` |
 
 On Arch-based distros the package follows Arch convention and starts nothing by itself; enable
 the service once with `systemctl --user enable --now app-io.github.jacksonpate.Zenith.service`.
