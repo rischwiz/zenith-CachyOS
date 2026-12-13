@@ -22,7 +22,7 @@ license=('GPL-3.0-only')
 install=zenith.install
 
 depends=(
-  'avahi'
+  'avahi'  # dlopen()ed for mDNS publishing, so namcap cannot see it
   'curl'
   'glib2'
   'hicolor-icon-theme'  # the app icon installs into the hicolor theme
@@ -34,7 +34,7 @@ depends=(
   'libpipewire'
   'libpulse'
   'libva'
-  'libx11'
+  'libx11'  # the X11 libraries are dlopen()ed by X11 capture and input
   'libxcb'
   'libxfixes'
   'libxrandr'
@@ -46,12 +46,11 @@ depends=(
   'opus'
   'python'  # zenith-display, the virtual display autopilot run by the default apps
   'qt6-base'
-  'qt6-svg'
+  'qt6-svg'  # Qt image plugin for the SVG tray icons, loaded at runtime
   'sudo'  # zenith-display setup installs a helper behind a scoped sudoers rule
-  'udev'
+  'udev'  # the uinput/uhid rules that let Zenith create input devices
   'vulkan-icd-loader'
   'wayland'
-  'which'
 )
 
 makedepends=(
