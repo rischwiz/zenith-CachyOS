@@ -8,8 +8,9 @@
 # It runs under a NOPASSWD sudoers rule, so it must not be a general
 # "write anything anywhere" tool. The connector name is validated against a
 # strict pattern, and the only paths it will ever touch are that connector's own
-# three kernel files. Anything shaped like `sudo sh -c 'cat > /sys/...'` would
-# hand every user on the box a root file-write primitive.
+# kernel files and its card's uevent trigger. Anything shaped like
+# `sudo sh -c 'cat > /sys/...'` would hand every user on the box a root
+# file-write primitive.
 #
 #   zenith-drm-vdd on  <connector> <edid-file>
 #   zenith-drm-vdd off <connector>
@@ -27,14 +28,23 @@ sysfs=$(echo /sys/class/drm/card*-"$conn")
 dbg=""
 for d in /sys/kernel/debug/dri/*/"$conn"; do [ -d "$d" ] && dbg="$d" && break; done
 
-# Writing `status` changes what the kernel thinks, but amdgpu does not re-probe
-# off the back of it, so the connector never reaches the compositor: `on` leaves
-# a display KWin cannot see (the stream mirrors the desktop instead) and `off`
-# leaves one it will not let go of. Poking trigger_hotplug is what actually
-# publishes the change. Only amdgpu exposes it — elsewhere the status write is
-# enough — so a missing file is normal, never an error.
+# Writing `status` changes what the kernel thinks, but it does not tell anyone:
+# the DRM core only sends a hotplug uevent from its own poll loop, and drivers for
+# DisplayPort/HDMI hardware do not poll. Without that uevent the compositor never
+# re-reads its outputs, so `on` leaves a display KWin cannot see (the stream
+# mirrors the desktop instead) and `off` leaves one it will not let go of.
+#
+# amdgpu has a debugfs `trigger_hotplug` that re-probes the connector and sends
+# the uevent itself. Other drivers (nvidia-drm among them) have no such file, so
+# send the uevent for the connector's card directly: a "change" event on a DRM
+# device is what makes the compositor rescan its connectors.
+card=${sysfs%-"$conn"}
 notify() {
-  [ -n "$dbg" ] && [ -w "$dbg/trigger_hotplug" ] && printf 1 > "$dbg/trigger_hotplug"
+  if [ -n "$dbg" ] && [ -w "$dbg/trigger_hotplug" ]; then
+    printf 1 > "$dbg/trigger_hotplug"
+  elif [ -w "$card/uevent" ]; then
+    printf change > "$card/uevent"
+  fi
   return 0
 }
 

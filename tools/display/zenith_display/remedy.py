@@ -168,7 +168,18 @@ def check_helper(env, provider_report=None) -> Optional[Remedy]:
     from .providers import drm_debugfs
 
     if drm_debugfs._helper() is not None:
-        return None
+        if not drm_debugfs.helper_outdated():
+            return None
+        return Remedy(
+            key="helper-outdated",
+            problem="the privileged display helper is out of date",
+            detail=(
+                "`setup` copied the helper to /usr/local/bin when it was first run, and updating\n"
+                "Zenith does not replace that copy. This release ships a newer one (it is what\n"
+                "makes the virtual display appear on some GPUs); `setup` installs it."
+            ),
+            commands=[["zenith-display", "setup"]],
+        )
     # Only worth raising where the provider could actually be used.
     if not any(c.status == "disconnected" and not c.name.startswith(("eDP", "LVDS", "DSI", "Writeback"))
                for c in env.connectors):
