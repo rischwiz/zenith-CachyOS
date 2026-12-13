@@ -829,6 +829,14 @@ function run_step_package_arch() {
   repo_dir=$(readlink -f "${script_dir}/..")
   local pkg_dir="${build_dir}/archlinux"
   local artifacts_dir="${build_dir}/cpack_artifacts"
+  # The package name, from the PKGBUILD itself (it is not 'zenith'; see the comment there).
+  local arch_pkgname
+  arch_pkgname=$(bash -c 'source "$1" >/dev/null 2>&1; echo "$pkgname"' _ \
+    "${script_dir}/../packaging/linux/Arch/PKGBUILD")
+  if [[ -z "$arch_pkgname" ]]; then
+    echo "Could not read pkgname from packaging/linux/Arch/PKGBUILD"
+    return 1
+  fi
 
   if [[ -n "$(git -C "$repo_dir" status --porcelain --untracked-files=no --ignore-submodules)" ]]; then
     echo "Warning: the working tree has uncommitted changes. makepkg builds the last commit"
@@ -861,7 +869,7 @@ function run_step_package_arch() {
     CLONE_URL="file://${repo_dir}" \
     COMMIT="$(git -C "$repo_dir" rev-parse HEAD)" \
     cmake "${cmake_args[@]}"
-  cp "${pkg_dir}/configure/PKGBUILD" "${pkg_dir}/configure/zenith.install" "${pkg_dir}/"
+  cp "${pkg_dir}/configure/PKGBUILD" "${pkg_dir}/configure/${arch_pkgname}.install" "${pkg_dir}/"
 
   local use_cuda="false"
   if [[ "$skip_cuda" == 0 ]]; then
@@ -883,6 +891,10 @@ function run_step_package_arch() {
     makepkg_env+=("MAKEFLAGS=-j${num_processors}")
   fi
 
+  # makepkg keeps every package it has built in PKGDEST; drop the older ones so the install glob
+  # in the docs (and a user's tab completion) finds exactly one.
+  rm -f "${artifacts_dir}/${arch_pkgname}"-[0-9]*.pkg.tar.* "${artifacts_dir}/${arch_pkgname}"-debug-*.pkg.tar.*
+
   pushd "${pkg_dir}" > /dev/null
     arch_lint namcap -i PKGBUILD
     # --cleanbuild: never package objects left over from an older commit
@@ -890,8 +902,8 @@ function run_step_package_arch() {
   popd > /dev/null
 
   local pkg_file
-  pkg_file=$(find "${artifacts_dir}" -maxdepth 1 -name "zenith-${pkg_version}-*.pkg.tar.*" \
-    ! -name "zenith-debug-*" ! -name "*.sig" | head -n1)
+  pkg_file=$(find "${artifacts_dir}" -maxdepth 1 -name "${arch_pkgname}-${pkg_version}-*.pkg.tar.*" \
+    ! -name "*.sig" | head -n1)
   if [[ -z "$pkg_file" ]]; then
     echo "makepkg finished but no package was found in ${artifacts_dir}"
     return 1

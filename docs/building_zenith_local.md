@@ -24,10 +24,12 @@ Run it as a normal user with sudo rights; makepkg refuses root.
 
 ```bash
 ./scripts/linux_build.sh                 # deps + makepkg; the package lands in build/cpack_artifacts/
-sudo pacman -U build/cpack_artifacts/zenith-*.pkg.tar.zst
+sudo pacman -U build/cpack_artifacts/zenith-gamestream-[0-9]*.pkg.tar.*
 systemctl --user enable --now app-io.github.jacksonpate.Zenith.service
 ```
 
+- **The package name** is `zenith-gamestream` (the AUR's name for Zenith), because Arch's
+  repositories have an unrelated `zenith`, which `pacman -Syu` would otherwise swap in for it.
 - **What gets built.** makepkg clones the checkout's last commit, so uncommitted changes are
   left out (the script warns). The version is the one `CMakeLists.txt` declares plus Arch's VCS
   suffix, e.g. `0.3.0.r3520.g327dd22`; `BUILD_VERSION=1.2.3` overrides it.
