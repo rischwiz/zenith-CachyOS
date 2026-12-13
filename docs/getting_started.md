@@ -159,6 +159,24 @@ The script installs the build dependencies with pacman and builds the package wi
 On x86_64 it also installs Arch's `cuda` package, which is needed only to build (2.6 GB); pass
 `--skip-cuda` to leave it out on machines without an NVIDIA GPU.
 
+##### Firewall
+Arch packages leave the firewall alone, so a firewall that blocks incoming connections also blocks
+Moonlight: the host does not show up, and adding it by IP address fails. CachyOS, among others,
+ships `ufw` that way. Open Zenith's ports, plus mDNS so clients find the host on their own:
+```bash
+sudo ufw allow 47984,47989,47990,48010/tcp comment 'Zenith'
+sudo ufw allow 47998:48000/udp comment 'Zenith'
+sudo ufw allow 5353/udp comment 'mDNS'
+```
+
+With firewalld instead:
+```bash
+sudo firewall-cmd --permanent --add-port={47984,47989,47990,48010}/tcp --add-port=47998-48000/udp --add-service=mdns
+sudo firewall-cmd --reload
+```
+
+These are the default ports. If you change [port](configuration.md#port), open the new ones instead.
+
 ##### Uninstall
 ```bash
 systemctl --user disable --now app-io.github.jacksonpate.Zenith.service
