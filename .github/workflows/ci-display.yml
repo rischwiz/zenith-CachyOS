@@ -20,7 +20,8 @@ concurrency:
 jobs:
   unit:
     name: Lint + Unit Tests
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which setup-python has no 3.9 build for.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
