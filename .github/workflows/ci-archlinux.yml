@@ -104,7 +104,7 @@ jobs:
         id: package
         shell: bash
         run: |
-          pkg="$(find build/cpack_artifacts -maxdepth 1 -name 'zenith-gamestream-[0-9]*.pkg.tar.zst')"
+          pkg="$(find build/cpack_artifacts -maxdepth 1 -name 'zenith-stream-[0-9]*.pkg.tar.zst')"
           test -n "${pkg}" || { echo "no package in build/cpack_artifacts"; exit 1; }
           echo "path=${pkg}" >> "${GITHUB_OUTPUT}"
           echo "name=$(basename "${pkg}")" >> "${GITHUB_OUTPUT}"
@@ -137,7 +137,7 @@ jobs:
             exit 1
           fi
 
-          pacman -R --noconfirm zenith-gamestream
+          pacman -R --noconfirm zenith-stream
           test ! -e /usr/bin/zenith
 
       - name: Upload test results
