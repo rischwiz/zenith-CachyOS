@@ -14,15 +14,15 @@
 
 # Not 'zenith': that name belongs to a terminal system monitor in Arch's extra repo, which also
 # installs /usr/bin/zenith. With its higher version, `pacman -Syu` would "upgrade" this package
-# into it. zenith-gamestream is also the name of this project's AUR package.
-pkgname='zenith-gamestream'
+# into it.
+pkgname='zenith-stream'
 pkgver=@PROJECT_VERSION@@SUNSHINE_SUB_VERSION@
 pkgrel=1
 pkgdesc="@PROJECT_DESCRIPTION@"
 arch=('x86_64' 'aarch64')
 url=@PROJECT_HOMEPAGE_URL@
 license=('GPL-3.0-only')
-install=zenith-gamestream.install
+install=zenith-stream.install
 
 depends=(
   'avahi'  # dlopen()ed for mDNS publishing, so namcap cannot see it
@@ -82,7 +82,8 @@ optdepends=(
 # Zenith and Sunshine are the same app under different names and the same ports, and both ship
 # 60-sunshine.rules; installing one should take over from the other rather than run a second
 # host. The zenith system monitor packages conflict over /usr/bin/zenith.
-conflicts=('sunshine' 'sunshine-bin' 'sunshine-git' 'zenith' 'zenith-bin' 'zenith-git')
+# zenith-gamestream is a third-party AUR package of Zenith; it installs the same files.
+conflicts=('sunshine' 'sunshine-bin' 'sunshine-git' 'zenith' 'zenith-bin' 'zenith-git' 'zenith-gamestream')
 
 source=("$pkgname::git+@GITHUB_CLONE_URL@#commit=${_commit}")
 sha256sums=('SKIP')

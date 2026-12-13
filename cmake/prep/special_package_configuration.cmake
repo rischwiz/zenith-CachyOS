@@ -34,7 +34,7 @@ elseif(UNIX)
     # configure the arch linux pkgbuild
     if(${SUNSHINE_CONFIGURE_PKGBUILD})
         configure_file(packaging/linux/Arch/PKGBUILD PKGBUILD @ONLY)
-        configure_file(packaging/linux/Arch/zenith-gamestream.install zenith-gamestream.install @ONLY)
+        configure_file(packaging/linux/Arch/zenith-stream.install zenith-stream.install @ONLY)
     endif()
 
     # configure the flatpak manifest
